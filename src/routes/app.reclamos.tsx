@@ -652,6 +652,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
           {esReparacion && (
             <>
               <Seccion titulo="Datos de la reparación original" />
+              <BuscarOrden onElegir={o => setForm(f => ({ ...f, ...datosDeOrden(o, f) }))} />
               <F label="N° de orden y equipo *" full>
                 <Input placeholder="Ej: 343R Moto G51" value={form.producto_u_orden} onChange={e => set("producto_u_orden", e.target.value)} />
               </F>
@@ -817,6 +818,71 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
           )}
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Reingresos: buscar la orden en el Hub y completar los datos
+// ------------------------------------------------------------------
+const plataAR = (n: any) => (n == null ? "" : "$" + Number(n).toLocaleString("es-AR", { maximumFractionDigits: 2 }));
+const diaAR = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("es-AR") : "");
+const isoDia = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-CA") : "");
+const CHECK_ORDEN: Record<string, string> = {
+  no_enciende: "no enciende", pantalla_rota: "pantalla rota o marcada", tapa_rota: "tapa trasera rota", golpes: "golpes",
+  rayas: "rayas", humedad: "signos de humedad", bateria_hinchada: "batería hinchada", sin_bandeja: "sin bandeja SIM",
+  deja_chip: "deja el chip", deja_sd: "deja tarjeta SD",
+};
+
+function datosDeOrden(o: any, f: any) {
+  const ingreso = [Object.keys(CHECK_ORDEN).filter(k => o.ingreso_checklist?.[k]).map(k => CHECK_ORDEN[k]).join(", "), o.ingreso_estado]
+    .filter(Boolean).join(". ");
+  return {
+    producto_u_orden: `${o.numero} ${[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")}`,
+    cliente_nombre: f.cliente_nombre || o.cliente_nombre,
+    cliente_telefono: f.cliente_telefono || o.cliente_telefono,
+    rep_fecha_ingreso: isoDia(o.created_at),
+    fecha_compra: isoDia(o.entregada_at) || f.fecha_compra,
+    rep_taller: o.taller || "",
+    rep_trabajo: o.trabajo_realizado || o.repuesto_desc || "",
+    rep_calidad: o.calidad || "",
+    rep_remito: [ingreso && `Ingresó: ${ingreso}`, `Accesorios: ${o.accesorios || "ninguno"}`, o.informe && `Informe: ${o.informe}`].filter(Boolean).join(" · "),
+    rep_presupuesto: [plataAR(o.costo_final ?? o.presupuesto), o.repuesto_desc].filter(Boolean).join(" "),
+    rep_sena: o.sena ? `${plataAR(o.sena)} el ${diaAR(o.sena_at)} con ${o.sena_forma_pago || "-"}` : "Sin seña",
+    rep_saldo: o.saldo != null ? `${plataAR(o.saldo)} el ${diaAR(o.entregada_at)} con ${o.saldo_forma_pago || "-"}` : "",
+  };
+}
+
+function BuscarOrden({ onElegir }: { onElegir: (o: any) => void }) {
+  const [texto, setTexto] = useState("");
+  const [res, setRes] = useState<any[] | null>(null);
+  const [elegida, setElegida] = useState<string>("");
+  const buscar = async () => {
+    const t = texto.replace(/[,()%*]/g, " ").trim();
+    if (!t) return toast.error("Escribí el N° de orden (ej: 0012R), el teléfono o el nombre del cliente");
+    const { data, error } = await db.from("ordenes").select("*")
+      .or(`numero.ilike.%${t}%,cliente_telefono.ilike.%${t}%,cliente_nombre.ilike.%${t}%`)
+      .order("created_at", { ascending: false }).limit(10);
+    if (error) return toast.error(`No se pudieron buscar las órdenes: ${error.message}`);
+    setRes(data || []);
+  };
+  return (
+    <div className="sm:col-span-2 space-y-2 rounded-md border p-3 bg-muted/30">
+      <Label>Buscar la orden en el Hub (completa los datos sola)</Label>
+      <div className="flex gap-2">
+        <Input placeholder="N° de orden (0012R), teléfono o nombre" value={texto}
+          onChange={e => setTexto(e.target.value)} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), buscar())} />
+        <Button type="button" onClick={buscar}><Search className="w-4 h-4 mr-1" />Buscar</Button>
+      </div>
+      {elegida && <p className="text-sm flex items-center gap-1"><CheckCircle2 className="w-4 h-4 text-success" />Datos completados con la orden {elegida}. Revisalos.</p>}
+      {res && res.length === 0 && <p className="text-sm text-muted-foreground">No está en el Hub (por ejemplo, órdenes viejas del SAT): cargá los datos a mano.</p>}
+      {res && res.map(o => (
+        <button key={o.id} type="button" className="w-full text-left rounded-md border p-2 hover:bg-muted text-sm bg-background"
+          onClick={() => { onElegir(o); setElegida(o.numero); setRes(null); }}>
+          <b>{o.numero}</b> · {[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")} · {o.cliente_nombre} · {o.cliente_telefono}
+          <span className="text-muted-foreground"> · {o.estado === "entregada" ? `entregada ${diaAR(o.entregada_at)}` : o.estado === "terminada" ? "terminada" : "en taller"}</span>
+        </button>
+      ))}
     </div>
   );
 }

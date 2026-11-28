@@ -8,156 +8,930 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { FileDown, MessageCircle, Plus, Search } from "lucide-react";
-import { descargarOrdenPDF, formatOTNumero } from "@/lib/ot-pdf";
+import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/app/ordenes")({
   component: OrdenesPage,
 });
 
-const ESTADOS = ["ingresado","en_revision","en_reparacion","listo","entregado","no_reparado"] as const;
-const ESTADO_COLOR: Record<string, string> = {
-  ingresado: "bg-muted text-foreground",
-  en_revision: "bg-warning/20 text-warning-foreground",
-  en_reparacion: "bg-accent/20 text-accent-foreground",
-  listo: "bg-success/20 text-success",
-  entregado: "bg-primary/20 text-primary",
-  no_reparado: "bg-destructive/20 text-destructive",
+// Cliente de Supabase sin tipos (las tablas nuevas no están en types.ts)
+const db = supabase as any;
+
+// ------------------------------------------------------------------
+// Opciones
+// ------------------------------------------------------------------
+const TIPOS_EQUIPO = ["Celular", "Tablet", "Notebook", "Reloj", "Consola", "Otro"];
+const CALIDADES = ["Original", "OLED", "No lleva repuesto"];
+const FORMAS_PAGO = ["Efectivo", "Débito", "Crédito", "QR / Mercado Pago", "Transferencia", "Nota de crédito"];
+const CHECK_INGRESO: [string, string][] = [
+  ["no_enciende", "No enciende"],
+  ["pantalla_rota", "Pantalla rota o marcada"],
+  ["tapa_rota", "Tapa trasera rota"],
+  ["golpes", "Golpes"],
+  ["rayas", "Rayas"],
+  ["humedad", "Signos de humedad"],
+  ["bateria_hinchada", "Batería hinchada"],
+  ["sin_bandeja", "Sin bandeja SIM"],
+  ["deja_chip", "Deja el chip"],
+  ["deja_sd", "Deja tarjeta SD"],
+];
+const FUNCIONES: [string, string][] = [
+  ["enciende", "Enciende"],
+  ["pantalla", "Pantalla y táctil"],
+  ["carga", "Carga"],
+  ["camaras", "Cámaras"],
+  ["audio", "Audio / parlante"],
+  ["microfono", "Micrófono"],
+  ["senal", "Señal / WiFi"],
+  ["botones", "Botones"],
+  ["biometria", "Huella / Face ID"],
+];
+const REPUESTO_UI: Record<string, { l: string; c: string }> = {
+  a_pedir: { l: "Repuesto a pedir", c: "bg-destructive text-destructive-foreground" },
+  pedido: { l: "Repuesto pedido", c: "bg-warning text-warning-foreground" },
+  llego: { l: "Repuesto llegó", c: "bg-success text-success-foreground" },
+};
+const NOTA_LEGAL = [
+  "Si el equipo no fuera retirado dentro de los 30 días de la fecha de recepción del mismo, será considerado abandonado en los términos de los Art. 2525 y art. 2526 de CC, quedando facultados a darle el destino que consideremos pertinente.",
+  "El comprobante de recepción es al portador y contra su presentación se entregará el equipo.",
+  "EL PRESUPUESTO QUEDA SUJETO A LA VARIACIÓN DEL DÓLAR. SI SOLO ABONA UNA SEÑA, EL SALDO RESTANTE QUEDARÁ SUJETO AL AUMENTO DEL VALOR DEL REPUESTO.",
+  "#MyPhone no se responsabiliza por la pérdida de soft o datos personales en el equipo, como así tampoco de la pérdida de CHIP Y MICRO SD, se recomienda retirarlos y hacer backup.",
+];
+
+// ------------------------------------------------------------------
+// Utilidades
+// ------------------------------------------------------------------
+const fecha = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", hour12: false }) : "—");
+const fechaCorta = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("es-AR") : "—");
+const plata = (n: any) => (n == null || n === "" ? "—" : "$" + Number(n).toLocaleString("es-AR", { maximumFractionDigits: 2 }));
+const aNumero = (t: string) => {
+  const n = Number(String(t).replace(/\$/g, "").replace(/\./g, "").replace(",", ".").trim());
+  return Number.isFinite(n) && String(t).trim() !== "" ? n : null;
+};
+const limpiar = (t: string) => t.replace(/[,()%*]/g, " ").trim();
+const equipoDe = (o: any) => [o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ");
+const checklistTexto = (c: any) => CHECK_INGRESO.filter(([k]) => c?.[k]).map(([, l]) => l).join(", ");
+const telWhatsApp = (tel?: string | null) => {
+  let t = (tel || "").replace(/\D/g, "");
+  if (t.startsWith("0")) t = t.slice(1);
+  if (t.length === 10) t = "549" + t;
+  return t;
 };
 
+async function comprimirImagen(file: File): Promise<Blob> {
+  if (!file.type.startsWith("image/")) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const escala = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * escala);
+    canvas.height = Math.round(bmp.height * escala);
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob>(res => canvas.toBlob(b => res(b || file), "image/jpeg", 0.8));
+  } catch {
+    return file;
+  }
+}
+async function subirFotos(files: File[], carpeta: string) {
+  const rutas: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const blob = await comprimirImagen(files[i]);
+    const ruta = `ordenes/${carpeta}/${Date.now()}-${i}.jpg`;
+    const { error } = await supabase.storage.from("reclamos").upload(ruta, blob, { contentType: "image/jpeg" });
+    if (error) throw new Error(`No se pudo subir la foto ${i + 1}: ${error.message}`);
+    rutas.push(ruta);
+  }
+  return rutas;
+}
+
+type Local = { id: string; nombre: string };
+let localesCache: Promise<Local[]> | null = null;
+function cargarLocales(): Promise<Local[]> {
+  if (!localesCache) {
+    localesCache = (db.rpc("reclamos_sucursales") as Promise<any>).then(({ data, error }: any) => {
+      if (error) { localesCache = null; return []; }
+      return (data || []).map((x: any) => ({ id: String(x.id), nombre: x.nombre }));
+    });
+  }
+  return localesCache as Promise<Local[]>;
+}
+const nombreLocal = (locales: Local[], id: any) => locales.find(l => l.id === String(id))?.nombre || "-";
+
+// ------------------------------------------------------------------
+// Ticket para la ticketera de 58 mm
+// ------------------------------------------------------------------
+const esc = (t: any) => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+
+function htmlTicket(o: any, local: string, imprimir = true) {
+  const fila = (l: string, v: any) => (v == null || v === "" ? "" : `<div class="f"><b>${esc(l)}:</b> ${esc(v)}</div>`);
+  const ingreso = [checklistTexto(o.ingreso_checklist), o.ingreso_estado].filter(Boolean).join(". ");
+  const saldo = o.presupuesto != null ? Number(o.presupuesto) - Number(o.sena || 0) : null;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Orden ${esc(o.numero)}</title>
+<style>
+  @page { size: 58mm auto; margin: 0; }
+  * { box-sizing: border-box; }
+  body { width: 48mm; margin: 2mm auto; font-family: Arial, Helvetica, sans-serif; font-size: 11px; line-height: 1.25; color: #000; }
+  h1 { font-size: 20px; text-align: center; margin: 0; }
+  .c { text-align: center; }
+  .n { font-size: 17px; font-weight: bold; text-align: center; margin: 3px 0; }
+  .t { font-weight: bold; text-transform: uppercase; font-size: 10px; margin-top: 5px; border-bottom: 1px solid #000; }
+  .f { margin: 1px 0; word-wrap: break-word; }
+  .sep { border-top: 1px dashed #000; margin: 6px 0; }
+  .firma { margin-top: 26px; border-top: 1px solid #000; text-align: center; font-size: 9px; }
+  .legal { font-size: 8.5px; text-align: justify; margin: 3px 0; }
+</style></head><body>
+  <h1>MyPhone</h1>
+  <div class="c">Local ${esc(local)}</div>
+  <div class="n">ORDEN ${esc(o.numero)}</div>
+  <div class="c">${esc(fecha(o.created_at))} · Atendió: ${esc(o.vendedor)}</div>
+
+  <div class="t">Cliente</div>
+  ${fila("Nombre", o.cliente_nombre)}${fila("Tel", o.cliente_telefono)}${fila("Dir", o.cliente_direccion)}
+
+  <div class="t">Equipo</div>
+  ${fila("Tipo", o.equipo_tipo)}${fila("Marca", o.equipo_marca)}${fila("Modelo", o.equipo_modelo)}${fila("N° serie", o.equipo_serie)}
+  ${fila("Falla", o.falla)}
+  ${fila("Ingresa", ingreso)}
+  ${fila("Accesorios", o.accesorios || "Ninguno")}
+
+  <div class="t">${o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</div>
+  ${o.tipo_ingreso === "diagnostico" && o.presupuesto == null ? `<div class="f">Se informa el presupuesto después del diagnóstico.</div>` : ""}
+  ${fila("Trabajo", o.repuesto_desc)}${fila("Repuesto", o.calidad)}
+  ${fila("Presupuesto", o.presupuesto != null ? plata(o.presupuesto) : "")}
+  ${fila("Seña", o.sena ? `${plata(o.sena)} (${o.sena_forma_pago || "-"})` : "")}
+  ${fila("Saldo", saldo != null && o.sena ? plata(saldo) : "")}
+
+  <div class="firma">Firma del cliente (acepta las condiciones)</div>
+
+  <div class="sep"></div>
+  ${NOTA_LEGAL.map(p => `<p class="legal">${esc(p)}</p>`).join("")}
+  <div class="c" style="font-size:9px"><b>WhatsApp: 2996 724624</b><br><b>myphoneav.argentina@gmail.com</b></div>
+
+  <div class="sep"></div>
+  <div class="t">Retiro del equipo</div>
+  <div class="firma">Firma</div>
+  <div class="firma">Aclaración y DNI</div>
+  <div class="firma">Fecha</div>
+  <div style="height:8mm"></div>
+${imprimir ? `<script>window.onload = function () { window.print(); setTimeout(function () { window.close(); }, 500); };</script>` : ""}
+</body></html>`;
+  return html;
+}
+
+function imprimirTicket(o: any, local: string) {
+  const html = htmlTicket(o, local);
+  const w = window.open("", "_blank", "width=420,height=700");
+  if (!w) return toast.error("El navegador bloqueó la ventana del ticket: permití las ventanas emergentes para este sitio");
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+}
+
+// ------------------------------------------------------------------
+// Sesión
+// ------------------------------------------------------------------
+const CLAVE_VENDEDOR = "pendientes_vendedor";
+const leerVendedor = () => { try { return localStorage.getItem(CLAVE_VENDEDOR) || ""; } catch { return ""; } };
+const guardarVendedor = (v: string) => { try { localStorage.setItem(CLAVE_VENDEDOR, v); } catch { /* sin almacenamiento */ } };
+
+type Ses = { gestor: boolean; sucursalId?: string; nombre: string };
+
 function OrdenesPage() {
-  const { user, sucursalId, nombre } = useAuth();
-  const [items, setItems] = useState<any[]>([]);
-  const [q, setQ] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({
-    cliente: "", telefono: "", marca: "", modelo: "", imei: "",
-    falla: "", accesorios: "", clave_desbloqueo: "", tecnico: "",
-  });
+  const { user, isAdmin, nombre, sucursalId } = useAuth();
+  const [rol, setRol] = useState<string | null>(null);
+  const [vendedor, setVendedor] = useState("");
+  const [tab, setTab] = useState("nueva");
+  const [recarga, setRecarga] = useState(0);
 
-  const load = async () => {
-    setLoading(true);
-    let query = supabase.from("ordenes_trabajo")
-      .select("*, sucursales(nombre)")
-      .order("created_at", { ascending: false })
-      .limit(200);
-    if (q.trim()) {
-      const t = `%${q.trim()}%`;
-      query = query.or(`cliente.ilike.${t},telefono.ilike.${t},modelo.ilike.${t},imei.ilike.${t}`);
-    }
-    const { data, error } = await query;
-    setLoading(false);
-    if (error) return toast.error(error.message);
-    setItems(data || []);
-  };
-  useEffect(() => { load(); }, []);
-
-  const crear = async () => {
+  useEffect(() => {
     if (!user) return;
-    if (!form.cliente.trim()) return toast.error("Ingresá el cliente");
-    const { data, error } = await supabase.from("ordenes_trabajo").insert({
-      ...form, user_id: user.id, sucursal_id: sucursalId,
-    }).select("numero").single();
-    if (error) return toast.error(error.message);
-    toast.success(`${formatOTNumero(data.numero)} creada`);
-    setForm({ cliente: "", telefono: "", marca: "", modelo: "", imei: "", falla: "", accesorios: "", clave_desbloqueo: "", tecnico: "" });
-    setShowForm(false);
-    load();
-  };
+    db.rpc("reclamos_rol").then(({ data }: any) => setRol(data || ""));
+  }, [user?.id]);
+  useEffect(() => { setVendedor(leerVendedor()); }, []);
 
-  const cambiarEstado = async (id: string, estado: string) => {
-    const { error } = await supabase.from("ordenes_trabajo").update({ estado: estado as any }).eq("id", id);
-    if (error) return toast.error(error.message);
-    setItems(items.map(it => it.id === id ? { ...it, estado } : it));
-  };
+  if (rol === null) return <p className="text-muted-foreground">Cargando...</p>;
+  const gestor = isAdmin || rol === "administrador" || rol === "encargado";
+  if (rol === "tecnico") return <p className="text-muted-foreground py-8 text-center">La pantalla del técnico llega en la próxima etapa.</p>;
+  if (!gestor && !sucursalId) return <p className="text-destructive py-8 text-center">Este usuario no tiene un local asignado.</p>;
 
-  const pdf = (o: any) => descargarOrdenPDF({
-    numero: o.numero,
-    fecha: new Date(o.created_at).toLocaleString("es-AR"),
-    cliente: o.cliente, telefono: o.telefono, marca: o.marca, modelo: o.modelo,
-    imei: o.imei, falla: o.falla, accesorios: o.accesorios, clave_desbloqueo: o.clave_desbloqueo,
-    tecnico: o.tecnico, estado: o.estado, sucursal: o.sucursales?.nombre, usuario: nombre,
-  });
-
-  const wsp = (o: any) => {
-    const msg = `Hola ${o.cliente}.\n\nTu orden de trabajo ${formatOTNumero(o.numero)} está en estado: ${o.estado.replace("_", " ")}.\n\nGracias.\nMyPhone Hub`;
-    abrirWhatsApp(o.telefono, msg);
-  };
+  const ses: Ses = gestor
+    ? { gestor, nombre: nombre || "Encargado" }
+    : { gestor, sucursalId: String(sucursalId), nombre: vendedor || nombre || "Vendedor" };
+  const recargar = () => setRecarga(r => r + 1);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Órdenes de Trabajo</h1>
-        <Button onClick={() => setShowForm(s => !s)}><Plus className="w-4 h-4 mr-1" />Nueva OT</Button>
-      </div>
-
-      {showForm && (
-        <Card>
-          <CardHeader><CardTitle>Nueva orden</CardTitle></CardHeader>
-          <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <F label="Cliente *"><Input value={form.cliente} onChange={e => setForm({ ...form, cliente: e.target.value })} /></F>
-            <F label="Teléfono"><Input value={form.telefono} onChange={e => setForm({ ...form, telefono: e.target.value })} /></F>
-            <F label="Marca"><Input value={form.marca} onChange={e => setForm({ ...form, marca: e.target.value })} /></F>
-            <F label="Modelo"><Input value={form.modelo} onChange={e => setForm({ ...form, modelo: e.target.value })} /></F>
-            <F label="IMEI"><Input value={form.imei} onChange={e => setForm({ ...form, imei: e.target.value })} /></F>
-            <F label="Técnico"><Input value={form.tecnico} onChange={e => setForm({ ...form, tecnico: e.target.value })} /></F>
-            <F label="Clave / Patrón"><Input value={form.clave_desbloqueo} onChange={e => setForm({ ...form, clave_desbloqueo: e.target.value })} /></F>
-            <F label="Accesorios"><Input value={form.accesorios} onChange={e => setForm({ ...form, accesorios: e.target.value })} /></F>
-            <F label="Falla declarada" full><Textarea rows={3} value={form.falla} onChange={e => setForm({ ...form, falla: e.target.value })} /></F>
-            <div className="sm:col-span-2">
-              <Button onClick={crear} className="w-full h-11" size="lg">Crear OT</Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <form onSubmit={e => { e.preventDefault(); load(); }} className="flex gap-2">
-        <Input placeholder="Buscar por cliente, teléfono, modelo o IMEI..." value={q} onChange={e => setQ(e.target.value)} />
-        <Button type="submit"><Search className="w-4 h-4" /></Button>
-      </form>
-
-      {loading ? <p className="text-muted-foreground">Cargando...</p> :
-       items.length === 0 ? <p className="text-muted-foreground text-center py-8">Sin órdenes.</p> :
-        <div className="space-y-3">
-          {items.map(o => (
-            <Card key={o.id}>
-              <CardContent className="p-4 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="font-semibold">{formatOTNumero(o.numero)} — {o.cliente}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {new Date(o.created_at).toLocaleString("es-AR")} • {o.sucursales?.nombre || "—"}
-                    </div>
-                  </div>
-                  <Badge className={ESTADO_COLOR[o.estado]}>{o.estado.replace("_", " ")}</Badge>
-                </div>
-                <div className="text-sm">
-                  {o.marca} {o.modelo} {o.imei && <span className="text-muted-foreground">• IMEI {o.imei}</span>}
-                </div>
-                {o.falla && <div className="text-sm text-muted-foreground">{o.falla}</div>}
-                <div className="flex items-center justify-end flex-wrap gap-2">
-                  <Select value={o.estado} onValueChange={v => cambiarEstado(o.id, v)}>
-                    <SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {ESTADOS.map(e => <SelectItem key={e} value={e}>{e.replace("_", " ")}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                  <Button size="sm" variant="secondary" onClick={() => pdf(o)}><FileDown className="w-4 h-4" /></Button>
-                  <Button size="sm" className="bg-success text-success-foreground hover:opacity-90" onClick={() => wsp(o)}><MessageCircle className="w-4 h-4" /></Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold">Órdenes de reparación</h1>
+          <p className="text-sm text-muted-foreground">{gestor ? "Todos los locales" : nombre}</p>
         </div>
-      }
+        {!gestor && (
+          <div className="w-48 space-y-1">
+            <Label className="text-xs">Vendedor de turno</Label>
+            <Input value={vendedor} placeholder="Tu nombre" onChange={e => { setVendedor(e.target.value); guardarVendedor(e.target.value); }} />
+          </div>
+        )}
+      </div>
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className={`grid w-full ${gestor ? "grid-cols-5" : "grid-cols-4"} h-auto`}>
+          <TabsTrigger value="nueva">Nueva</TabsTrigger>
+          <TabsTrigger value="en_taller">En taller</TabsTrigger>
+          <TabsTrigger value="terminada">Terminadas</TabsTrigger>
+          <TabsTrigger value="entregada">Entregadas</TabsTrigger>
+          {gestor && <TabsTrigger value="repuestos">Repuestos</TabsTrigger>}
+        </TabsList>
+        <TabsContent value="nueva"><NuevaOrden ses={ses} onCreada={recargar} /></TabsContent>
+        {(["en_taller", "terminada", "entregada"] as const).map(e => (
+          <TabsContent key={e} value={e}><ListaOrdenes ses={ses} estado={e} recarga={recarga} onCambio={recargar} /></TabsContent>
+        ))}
+        {gestor && <TabsContent value="repuestos"><Repuestos ses={ses} recarga={recarga} onCambio={recargar} /></TabsContent>}
+      </Tabs>
     </div>
   );
 }
 
+// ------------------------------------------------------------------
+// Componentes chicos
+// ------------------------------------------------------------------
 function F({ label, children, full }: { label: string; children: React.ReactNode; full?: boolean }) {
-  return <div className={`space-y-1.5 ${full ? "sm:col-span-2" : ""}`}><Label>{label}</Label>{children}</div>;
+  return <div className={`space-y-1 ${full ? "sm:col-span-2" : ""}`}><Label>{label}</Label>{children}</div>;
+}
+function Seccion({ titulo }: { titulo: string }) {
+  return <h3 className="sm:col-span-2 font-semibold border-b pb-1 mt-2">{titulo}</h3>;
+}
+function Elegir({ v, on, opciones, placeholder = "Elegí" }: { v: string; on: (v: string) => void; opciones: string[]; placeholder?: string }) {
+  return (
+    <Select value={v} onValueChange={on}>
+      <SelectTrigger><SelectValue placeholder={placeholder} /></SelectTrigger>
+      <SelectContent>{opciones.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+}
+function Fotos({ fotos, setFotos, texto }: { fotos: File[]; setFotos: (f: File[]) => void; texto: string }) {
+  return (
+    <div className="sm:col-span-2 space-y-2">
+      <label className="flex items-center justify-center gap-2 border-2 border-dashed rounded-lg p-4 cursor-pointer hover:bg-muted text-sm">
+        <Camera className="w-5 h-5" /> {texto}
+        <input type="file" accept="image/*" multiple className="hidden"
+          onChange={e => { setFotos([...fotos, ...Array.from(e.target.files || [])]); e.target.value = ""; }} />
+      </label>
+      {fotos.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {fotos.map((f, i) => (
+            <div key={i} className="relative">
+              <img src={URL.createObjectURL(f)} alt="" className="w-20 h-20 object-cover rounded-md border" />
+              <button type="button" onClick={() => setFotos(fotos.filter((_, j) => j !== i))}
+                className="absolute -top-2 -right-2 bg-destructive text-destructive-foreground rounded-full p-0.5"><X className="w-3 h-3" /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Patrón de desbloqueo: grilla de 9 puntos, se tocan en orden
+function Patron({ valor, onCambio }: { valor: string; onCambio: (v: string) => void }) {
+  const seq = valor ? valor.split("-").map(Number) : [];
+  const tocar = (n: number) => { if (!seq.includes(n)) onCambio([...seq, n].join("-")); };
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-3 gap-3 w-36">
+        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => {
+          const orden = seq.indexOf(n);
+          return (
+            <button key={n} type="button" onClick={() => tocar(n)}
+              className={`w-10 h-10 rounded-full border-2 text-sm font-bold ${orden >= 0 ? "bg-primary text-primary-foreground border-primary" : "border-muted-foreground/40"}`}>
+              {orden >= 0 ? orden + 1 : ""}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex items-center gap-2 text-sm">
+        <span>{seq.length ? `Orden: ${seq.join(" → ")}` : "Tocá los puntos en el orden del patrón"}</span>
+        {seq.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => onCambio("")}>Borrar</Button>}
+      </div>
+    </div>
+  );
+}
+
+function CargarClave({ ordenId, onListo }: { ordenId: number; onListo: () => void }) {
+  const [pin, setPin] = useState("");
+  const [patron, setPatron] = useState("");
+  const [g, setG] = useState(false);
+  const guardar = async () => {
+    if (!pin.trim() && !patron) return toast.error("Cargá un PIN o un patrón");
+    setG(true);
+    const { error } = await db.rpc("orden_guardar_clave", { p_orden: ordenId, p_pin: pin, p_patron: patron });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Clave guardada (solo la ven el técnico y los encargados)");
+    onListo();
+  };
+  return (
+    <div className="space-y-3">
+      <F label="PIN o contraseña"><Input value={pin} onChange={e => setPin(e.target.value)} placeholder="Ej: 1234" /></F>
+      <F label="Patrón"><Patron valor={patron} onCambio={setPatron} /></F>
+      <Button onClick={guardar} disabled={g}>Guardar clave</Button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Nueva orden
+// ------------------------------------------------------------------
+const VACIO = {
+  sucursal_id: "", vendedor: "",
+  cliente_nombre: "", cliente_telefono: "", cliente_direccion: "",
+  equipo_tipo: "Celular", equipo_marca: "", equipo_modelo: "", equipo_serie: "",
+  falla: "", ingreso_estado: "", accesorios: "",
+  tipo_ingreso: "diagnostico", presupuesto: "", repuesto_desc: "", calidad: "", sena: "", sena_forma_pago: "",
+};
+
+function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
+  const { user } = useAuth();
+  const [f, setF] = useState({ ...VACIO, sucursal_id: ses.sucursalId || "", vendedor: ses.gestor ? ses.nombre : leerVendedor() });
+  const [check, setCheck] = useState<Record<string, boolean>>({});
+  const [fotos, setFotos] = useState<File[]>([]);
+  const [pin, setPin] = useState("");
+  const [patron, setPatron] = useState("");
+  const [locales, setLocales] = useState<Local[]>([]);
+  const [clientes, setClientes] = useState<any[]>([]);
+  const [g, setG] = useState(false);
+  const [creada, setCreada] = useState<any>(null);
+  useEffect(() => { cargarLocales().then(setLocales); }, []);
+  const set = (k: keyof typeof VACIO, v: string) => setF(x => ({ ...x, [k]: v }));
+  const esRep = f.tipo_ingreso === "reparacion";
+
+  // Busca clientes de órdenes anteriores por teléfono o nombre
+  const buscarCliente = async (t: string) => {
+    const q = limpiar(t);
+    if (q.length < 3) return setClientes([]);
+    const { data } = await db.from("ordenes").select("cliente_nombre, cliente_telefono, cliente_direccion")
+      .or(`cliente_telefono.ilike.%${q}%,cliente_nombre.ilike.%${q}%`).order("created_at", { ascending: false }).limit(20);
+    const vistos = new Set<string>();
+    setClientes((data || []).filter((c: any) => { const k = c.cliente_telefono; if (vistos.has(k)) return false; vistos.add(k); return true; }).slice(0, 5));
+  };
+
+  const guardar = async () => {
+    const falta: string[] = [];
+    const vacio = (v: string) => !v || !v.trim();
+    if (!f.sucursal_id) falta.push("local");
+    if (vacio(f.vendedor)) falta.push("vendedor");
+    if (vacio(f.cliente_nombre)) falta.push("nombre del cliente");
+    if (f.cliente_telefono.replace(/\D/g, "").length < 8) falta.push("teléfono");
+    if (vacio(f.equipo_marca)) falta.push("marca");
+    if (vacio(f.equipo_modelo)) falta.push("modelo");
+    if (vacio(f.falla)) falta.push("falla");
+    if (fotos.length === 0) falta.push("al menos una foto de ingreso");
+    if (esRep) {
+      if (aNumero(f.presupuesto) == null) falta.push("presupuesto");
+      if (vacio(f.repuesto_desc)) falta.push("qué se va a hacer / repuesto");
+      if (!f.calidad) falta.push("calidad del repuesto");
+      if (aNumero(f.sena) && !f.sena_forma_pago) falta.push("forma de pago de la seña");
+    }
+    if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
+    setG(true);
+    try {
+      const rutas = await subirFotos(fotos, f.sucursal_id);
+      const datos: any = {
+        ...f,
+        sucursal_id: Number(f.sucursal_id),
+        vendedor: f.vendedor.trim(),
+        user_id: user?.id,
+        ingreso_checklist: check,
+        fotos_ingreso: rutas,
+        presupuesto: esRep ? aNumero(f.presupuesto) : null,
+        repuesto_desc: esRep ? f.repuesto_desc.trim() : null,
+        calidad: esRep ? f.calidad : null,
+        sena: esRep ? aNumero(f.sena) : null,
+        sena_forma_pago: esRep && aNumero(f.sena) ? f.sena_forma_pago : null,
+      };
+      Object.keys(datos).forEach(k => { if (datos[k] === "") datos[k] = null; });
+      const { data, error } = await db.from("ordenes").insert(datos).select("*").single();
+      if (error) throw new Error(error.message);
+      if (pin.trim() || patron) {
+        const r = await db.rpc("orden_guardar_clave", { p_orden: data.id, p_pin: pin, p_patron: patron });
+        if (r.error) toast.error(`La orden se guardó, pero no la clave: ${r.error.message}`);
+      }
+      if (!ses.gestor) guardarVendedor(f.vendedor.trim());
+      setCreada(data);
+      onCreada();
+    } catch (e: any) {
+      toast.error(e.message || "No se pudo guardar la orden");
+    } finally {
+      setG(false);
+    }
+  };
+
+  const otra = () => {
+    setCreada(null); setFotos([]); setCheck({}); setPin(""); setPatron(""); setClientes([]);
+    setF({ ...VACIO, sucursal_id: f.sucursal_id, vendedor: f.vendedor });
+  };
+
+  if (creada) {
+    const local = nombreLocal(locales, creada.sucursal_id);
+    return (
+      <Card className="border-2 border-success">
+        <CardContent className="p-6 space-y-4">
+          <p className="text-2xl font-bold flex items-center gap-2"><CheckCircle2 className="w-6 h-6 text-success" />Orden {creada.numero}</p>
+          <p>{creada.cliente_nombre} · {equipoDe(creada)}</p>
+          {creada.repuesto_estado === "a_pedir" && <Badge className={REPUESTO_UI.a_pedir.c}>Pasó a Repuestos a pedir</Badge>}
+          <p className="text-sm">Imprimí el ticket, hacé firmar al cliente y dale su copia.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="lg" onClick={() => imprimirTicket(creada, local)}><Printer className="w-4 h-4 mr-1" />Imprimir ticket</Button>
+            <Button variant="outline" onClick={otra}>Cargar otra orden</Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader><CardTitle>Nueva orden</CardTitle></CardHeader>
+      <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {ses.gestor && (
+          <F label="Local *">
+            <Select value={f.sucursal_id} onValueChange={v => set("sucursal_id", v)}>
+              <SelectTrigger><SelectValue placeholder="Elegí el local" /></SelectTrigger>
+              <SelectContent>{locales.map(l => <SelectItem key={l.id} value={l.id}>{l.nombre}</SelectItem>)}</SelectContent>
+            </Select>
+          </F>
+        )}
+        <F label="Vendedor *"><Input value={f.vendedor} onChange={e => set("vendedor", e.target.value)} /></F>
+
+        <Seccion titulo="Cliente" />
+        <F label="Teléfono *">
+          <Input inputMode="tel" placeholder="299 4 123456" value={f.cliente_telefono}
+            onChange={e => { set("cliente_telefono", e.target.value); buscarCliente(e.target.value); }} />
+        </F>
+        <F label="Nombre y apellido *">
+          <Input value={f.cliente_nombre} onChange={e => { set("cliente_nombre", e.target.value); buscarCliente(e.target.value); }} />
+        </F>
+        {clientes.length > 0 && (
+          <div className="sm:col-span-2 space-y-1">
+            <p className="text-xs text-muted-foreground">Clientes de órdenes anteriores (tocá para completar):</p>
+            <div className="flex flex-wrap gap-2">
+              {clientes.map(c => (
+                <Button key={c.cliente_telefono} type="button" size="sm" variant="outline"
+                  onClick={() => { setF(x => ({ ...x, cliente_nombre: c.cliente_nombre, cliente_telefono: c.cliente_telefono, cliente_direccion: c.cliente_direccion || "" })); setClientes([]); }}>
+                  {c.cliente_nombre} · {c.cliente_telefono}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+        <F label="Dirección" full><Input value={f.cliente_direccion} onChange={e => set("cliente_direccion", e.target.value)} /></F>
+
+        <Seccion titulo="Equipo" />
+        <F label="Tipo *"><Elegir v={f.equipo_tipo} on={v => set("equipo_tipo", v)} opciones={TIPOS_EQUIPO} /></F>
+        <F label="N° de serie"><Input value={f.equipo_serie} onChange={e => set("equipo_serie", e.target.value)} /></F>
+        <F label="Marca *"><Input placeholder="Ej: Samsung" value={f.equipo_marca} onChange={e => set("equipo_marca", e.target.value)} /></F>
+        <F label="Modelo *"><Input placeholder="Ej: A22" value={f.equipo_modelo} onChange={e => set("equipo_modelo", e.target.value)} /></F>
+        <F label="Falla (lo que cuenta el cliente) *" full>
+          <Textarea rows={2} value={f.falla} onChange={e => set("falla", e.target.value)} />
+        </F>
+
+        <Seccion titulo="Cómo ingresa" />
+        <div className="sm:col-span-2 grid grid-cols-2 gap-2">
+          {CHECK_INGRESO.map(([k, l]) => (
+            <label key={k} className="flex items-center gap-2 text-sm rounded-md border p-2">
+              <Checkbox checked={!!check[k]} onCheckedChange={v => setCheck(c => ({ ...c, [k]: !!v }))} />{l}
+            </label>
+          ))}
+        </div>
+        <F label="Otros detalles de cómo ingresa" full>
+          <Textarea rows={2} placeholder="Ej: rayón en la esquina superior, falta un tornillo" value={f.ingreso_estado} onChange={e => set("ingreso_estado", e.target.value)} />
+        </F>
+        <F label="Accesorios que deja" full>
+          <Input placeholder="Ej: funda y cargador" value={f.accesorios} onChange={e => set("accesorios", e.target.value)} />
+        </F>
+        <div className="sm:col-span-2 space-y-1">
+          <Label>Fotos de ingreso *</Label>
+          <p className="text-sm text-muted-foreground">Frente, dorso y bordes, y cualquier marca.</p>
+        </div>
+        <Fotos fotos={fotos} setFotos={setFotos} texto="Sacar o elegir fotos" />
+
+        <Seccion titulo="Diagnóstico o reparación" />
+        <div className="sm:col-span-2 flex gap-2">
+          <Button type="button" variant={!esRep ? "default" : "outline"} onClick={() => set("tipo_ingreso", "diagnostico")}>Para diagnóstico</Button>
+          <Button type="button" variant={esRep ? "default" : "outline"} onClick={() => set("tipo_ingreso", "reparacion")}>Reparación con presupuesto</Button>
+        </div>
+        {esRep && (
+          <>
+            <F label="Qué se va a hacer / repuesto *" full>
+              <Input placeholder="Ej: cambio de módulo OLED A22" value={f.repuesto_desc} onChange={e => set("repuesto_desc", e.target.value)} />
+            </F>
+            <F label="Presupuesto *"><Input inputMode="decimal" placeholder="Ej: 85000" value={f.presupuesto} onChange={e => set("presupuesto", e.target.value)} /></F>
+            <F label="Calidad del repuesto *"><Elegir v={f.calidad} on={v => set("calidad", v)} opciones={CALIDADES} /></F>
+            <F label="Seña"><Input inputMode="decimal" placeholder="Ej: 42500" value={f.sena} onChange={e => set("sena", e.target.value)} /></F>
+            <F label="Forma de pago de la seña"><Elegir v={f.sena_forma_pago} on={v => set("sena_forma_pago", v)} opciones={FORMAS_PAGO} /></F>
+            {aNumero(f.sena) && f.calidad && f.calidad !== "No lleva repuesto" ? (
+              <p className="sm:col-span-2 text-sm rounded-md border border-success bg-success/10 p-3">Con la seña, el repuesto pasa solo a la lista de <b>Repuestos a pedir</b>.</p>
+            ) : null}
+          </>
+        )}
+
+        <Seccion titulo="PIN o patrón (opcional)" />
+        <p className="sm:col-span-2 text-sm text-muted-foreground">Solo lo ven el técnico y los encargados. No se imprime. Se puede cargar después.</p>
+        <F label="PIN o contraseña"><Input value={pin} onChange={e => setPin(e.target.value)} /></F>
+        <F label="Patrón"><Patron valor={patron} onCambio={setPatron} /></F>
+
+        <div className="sm:col-span-2">
+          <Button onClick={guardar} disabled={g} className="w-full h-11" size="lg">{g ? "Guardando..." : "Guardar orden"}</Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ------------------------------------------------------------------
+// Listas
+// ------------------------------------------------------------------
+function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: string; recarga: number; onCambio: () => void }) {
+  const [lista, setLista] = useState<any[]>([]);
+  const [locales, setLocales] = useState<Local[]>([]);
+  const [texto, setTexto] = useState("");
+  const [todos, setTodos] = useState(ses.gestor);
+  const [cargando, setCargando] = useState(false);
+  const [abierta, setAbierta] = useState<any>(null);
+  const [r, setR] = useState(0);
+  useEffect(() => { cargarLocales().then(setLocales); }, []);
+
+  useEffect(() => {
+    setCargando(true);
+    let q = db.from("ordenes").select("*").eq("estado", estado)
+      .order(estado === "entregada" ? "entregada_at" : "created_at", { ascending: estado !== "en_taller" ? false : true }).limit(300);
+    if (!todos && ses.sucursalId) q = q.eq("sucursal_id", ses.sucursalId);
+    const t = limpiar(texto);
+    if (t) q = q.or(`numero.ilike.%${t}%,cliente_nombre.ilike.%${t}%,cliente_telefono.ilike.%${t}%,equipo_modelo.ilike.%${t}%,equipo_serie.ilike.%${t}%`);
+    q.then(({ data, error }: any) => {
+      if (error) toast.error(`No se pudieron leer las órdenes: ${error.message}`);
+      setLista(data || []);
+      setCargando(false);
+    });
+  }, [estado, texto, todos, recarga, r]);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2 items-center">
+        <div className="relative flex-1 min-w-56">
+          <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
+          <Input className="pl-9" placeholder="N° de orden, cliente, teléfono, modelo o serie" value={texto} onChange={e => setTexto(e.target.value)} />
+        </div>
+        {!ses.gestor && (
+          <label className="flex items-center gap-2 text-sm"><Switch checked={todos} onCheckedChange={setTodos} />Todos los locales</label>
+        )}
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      {cargando && <p className="text-sm text-muted-foreground">Cargando...</p>}
+      {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
+      {lista.map(o => (
+        <Card key={o.id} className="cursor-pointer hover:bg-muted/50" onClick={() => setAbierta(o)}>
+          <CardContent className="p-3 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold">{o.numero}</span>
+              <span className="text-sm">{equipoDe(o)}</span>
+              <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
+              {o.repuesto_estado && o.estado === "en_taller" && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
+              {o.resultado === "sin_solucion" && <Badge className="bg-destructive text-destructive-foreground">Sin solución</Badge>}
+              {o.tiene_clave && <KeyRound className="w-4 h-4 text-muted-foreground" />}
+            </div>
+            <div className="text-sm"><b>{o.cliente_nombre}</b> · {o.cliente_telefono} · {nombreLocal(locales, o.sucursal_id)}</div>
+            <div className="text-sm text-muted-foreground">{o.falla}</div>
+            <div className="text-xs text-muted-foreground">
+              Ingresó {fecha(o.created_at)}{o.terminada_at ? ` · Terminada ${fecha(o.terminada_at)}` : ""}{o.entregada_at ? ` · Entregada ${fecha(o.entregada_at)}` : ""}
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+      {abierta && (
+        <DetalleOrden orden={abierta} ses={ses} local={nombreLocal(locales, abierta.sucursal_id)}
+          onClose={() => setAbierta(null)} onCambio={() => { setAbierta(null); onCambio(); setR(x => x + 1); }} />
+      )}
+    </div>
+  );
+}
+
+function Repuestos({ ses, recarga, onCambio }: { ses: Ses; recarga: number; onCambio: () => void }) {
+  const [lista, setLista] = useState<any[]>([]);
+  const [locales, setLocales] = useState<Local[]>([]);
+  const [prov, setProv] = useState<Record<number, string>>({});
+  const [r, setR] = useState(0);
+  useEffect(() => { cargarLocales().then(setLocales); }, []);
+  useEffect(() => {
+    db.from("ordenes").select("*").in("repuesto_estado", ["a_pedir", "pedido"]).neq("estado", "entregada")
+      .order("confirmada_at", { ascending: true })
+      .then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [recarga, r]);
+  const cambiar = async (o: any, estado: string) => {
+    const { error } = await db.from("ordenes").update({ repuesto_estado: estado, repuesto_proveedor: prov[o.id] ?? o.repuesto_proveedor ?? null }).eq("id", o.id);
+    if (error) return toast.error(error.message);
+    toast.success(estado === "pedido" ? "Marcado como pedido" : "Marcado como llegado");
+    setR(x => x + 1); onCambio();
+  };
+  if (!ses.gestor) return null;
+  return (
+    <div className="space-y-3">
+      {lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay repuestos para pedir.</p>}
+      {lista.map(o => (
+        <Card key={o.id}>
+          <CardContent className="p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold">{o.numero}</span>
+              <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>
+              <span className="text-sm">{nombreLocal(locales, o.sucursal_id)}</span>
+            </div>
+            <div><b>{o.repuesto_desc || "—"}</b> · {o.calidad} · {equipoDe(o)}</div>
+            <div className="text-sm text-muted-foreground">
+              Confirmada {fecha(o.confirmada_at)} · Seña {plata(o.sena)} · {o.cliente_nombre}
+              {o.repuesto_proveedor ? ` · Proveedor: ${o.repuesto_proveedor}` : ""}
+            </div>
+            <div className="flex flex-wrap gap-2 items-center">
+              {o.repuesto_estado === "a_pedir" && (
+                <>
+                  <Input className="w-48" placeholder="Proveedor (opcional)" value={prov[o.id] ?? ""} onChange={e => setProv(p => ({ ...p, [o.id]: e.target.value }))} />
+                  <Button size="sm" onClick={() => cambiar(o, "pedido")}>Marcar pedido</Button>
+                </>
+              )}
+              <Button size="sm" variant="outline" onClick={() => cambiar(o, "llego")}>Llegó</Button>
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Detalle de una orden
+// ------------------------------------------------------------------
+function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; ses: Ses; local: string; onClose: () => void; onCambio: () => void }) {
+  const [o, setO] = useState(orden);
+  const [eventos, setEventos] = useState<any[]>([]);
+  const [urls, setUrls] = useState<string[]>([]);
+  const [modo, setModo] = useState<"" | "confirmar" | "terminar" | "entregar" | "clave">("");
+  const [diag, setDiag] = useState(orden.diagnostico || "");
+  const [clave, setClave] = useState<any>(null);
+
+  const leer = async () => {
+    const { data } = await db.from("ordenes").select("*").eq("id", orden.id).single();
+    if (data) setO(data);
+    const ev = await db.from("ordenes_eventos").select("*").eq("orden_id", orden.id).order("created_at");
+    setEventos(ev.data || []);
+  };
+  useEffect(() => { leer(); }, [orden.id]);
+  useEffect(() => {
+    const todas = [...(o.fotos_ingreso || []), ...(o.fotos_salida || [])];
+    if (!todas.length) return;
+    supabase.storage.from("reclamos").createSignedUrls(todas, 3600).then(({ data }) => setUrls((data || []).map(d => d.signedUrl).filter(Boolean) as string[]));
+  }, [o.fotos_ingreso, o.fotos_salida]);
+
+  const actualizar = async (cambios: any, ok: string) => {
+    const { error } = await db.from("ordenes").update(cambios).eq("id", o.id);
+    if (error) { toast.error(error.message); return false; }
+    toast.success(ok);
+    return true;
+  };
+  const verClave = async () => {
+    const { data, error } = await db.rpc("orden_ver_clave", { p_orden: o.id });
+    if (error) return toast.error(error.message);
+    setClave(data?.[0] || { pin: null, patron: null });
+  };
+  const avisarCliente = () =>
+    abrirWhatsApp(telWhatsApp(o.cliente_telefono),
+      o.resultado === "sin_solucion"
+        ? `Hola ${o.cliente_nombre}, te escribimos de MyPhone. Tu ${equipoDe(o)} (orden ${o.numero}) ya está para retirar en el local ${local}. Lamentablemente no tuvo solución. Cualquier consulta, escribinos.`
+        : `Hola ${o.cliente_nombre}, te escribimos de MyPhone. Tu ${equipoDe(o)} (orden ${o.numero}) ya está listo para retirar en el local ${local}. Acordate de traer el comprobante.`);
+
+  return (
+    <Dialog open onOpenChange={v => !v && onClose()}>
+      <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>Orden {o.numero} · {equipoDe(o)}</DialogTitle></DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div className="flex flex-wrap gap-2">
+            <Badge>{o.estado === "en_taller" ? "En taller" : o.estado === "terminada" ? "Terminada" : "Entregada"}</Badge>
+            <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
+            {o.repuesto_estado && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
+            {o.resultado && <Badge className={o.resultado === "reparada" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{o.resultado === "reparada" ? "Reparada" : "Sin solución"}</Badge>}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+            <Dato l="Local" v={local} /><Dato l="Vendedor" v={o.vendedor} />
+            <Dato l="Cliente" v={o.cliente_nombre} /><Dato l="Teléfono" v={o.cliente_telefono} />
+            {o.cliente_direccion && <Dato l="Dirección" v={o.cliente_direccion} />}
+            <Dato l="Equipo" v={`${o.equipo_tipo} ${equipoDe(o)}`} />{o.equipo_serie && <Dato l="N° serie" v={o.equipo_serie} />}
+            <Dato l="Ingresó" v={fecha(o.created_at)} />
+            <Dato l="Accesorios" v={o.accesorios || "Ninguno"} />
+            {o.presupuesto != null && <Dato l="Presupuesto" v={plata(o.presupuesto)} />}
+            {o.repuesto_desc && <Dato l="Trabajo / repuesto" v={o.repuesto_desc} />}
+            {o.calidad && <Dato l="Calidad" v={o.calidad} />}
+            {o.sena && <Dato l="Seña" v={`${plata(o.sena)} · ${o.sena_forma_pago || "-"} · ${fechaCorta(o.sena_at)}`} />}
+            {o.repuesto_proveedor && <Dato l="Proveedor" v={o.repuesto_proveedor} />}
+            <Dato l="PIN / patrón" v={o.tiene_clave ? "Cargado" : "No"} />
+          </div>
+          <div><b>Falla:</b> {o.falla}</div>
+          {(checklistTexto(o.ingreso_checklist) || o.ingreso_estado) && (
+            <div><b>Cómo ingresó:</b> {[checklistTexto(o.ingreso_checklist), o.ingreso_estado].filter(Boolean).join(". ")}</div>
+          )}
+          {o.estado !== "en_taller" && (
+            <div className="rounded-md border p-2 space-y-1">
+              {o.taller && <div><b>Taller:</b> {o.taller}</div>}
+              {o.trabajo_realizado && <div><b>Qué se le hizo:</b> {o.trabajo_realizado}</div>}
+              {o.informe && <div><b>Informe:</b> {o.informe}</div>}
+              {o.costo_final != null && <div><b>Costo final:</b> {plata(o.costo_final)}</div>}
+            </div>
+          )}
+          {o.estado === "entregada" && (
+            <div className="rounded-md border p-2 space-y-1">
+              <div><b>Retiró:</b> {o.retira_nombre}{o.retira_dni ? ` · DNI ${o.retira_dni}` : ""} · {fecha(o.entregada_at)} · entregó {o.entregada_por}</div>
+              <div><b>Saldo:</b> {plata(o.saldo)}{o.saldo_forma_pago ? ` · ${o.saldo_forma_pago}` : ""}</div>
+              <div><b>Probado:</b> {FUNCIONES.filter(([k]) => o.prueba_funciones?.[k]).map(([, l]) => l).join(", ") || "—"}{o.prueba_obs ? ` · ${o.prueba_obs}` : ""}</div>
+            </div>
+          )}
+          {urls.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {urls.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" className="w-20 h-20 object-cover rounded-md border" /></a>)}
+            </div>
+          )}
+
+          {clave && (
+            <div className="rounded-md border border-warning p-2">
+              <b>PIN:</b> {clave.pin || "—"} · <b>Patrón:</b> {clave.patron ? clave.patron.split("-").join(" → ") : "—"}
+            </div>
+          )}
+
+          {o.estado === "en_taller" && (
+            <div className="space-y-2">
+              <F label="Diagnóstico / notas del técnico">
+                <Textarea rows={2} value={diag} onChange={e => setDiag(e.target.value)} />
+              </F>
+              {diag !== (o.diagnostico || "") && (
+                <Button size="sm" variant="outline" onClick={async () => { if (await actualizar({ diagnostico: diag }, "Diagnóstico guardado")) leer(); }}>Guardar diagnóstico</Button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => imprimirTicket(o, local)}><Printer className="w-4 h-4 mr-1" />Imprimir ticket</Button>
+            {o.estado === "en_taller" && (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setModo("clave")}><KeyRound className="w-4 h-4 mr-1" />{o.tiene_clave ? "Cambiar PIN / patrón" : "Cargar PIN / patrón"}</Button>
+                {!o.confirmada && <Button size="sm" onClick={() => setModo("confirmar")}>Cliente confirmó la reparación</Button>}
+                <Button size="sm" onClick={() => setModo("terminar")}>Terminar</Button>
+              </>
+            )}
+            {o.estado === "terminada" && (
+              <>
+                <Button size="sm" variant="secondary" onClick={avisarCliente}><MessageCircle className="w-4 h-4 mr-1" />Avisar al cliente</Button>
+                <Button size="sm" onClick={() => setModo("entregar")}>Entregar</Button>
+                {ses.gestor && <Button size="sm" variant="ghost" onClick={async () => { if (await actualizar({ estado: "en_taller" }, "Volvió a taller")) onCambio(); }}>Volver a taller</Button>}
+              </>
+            )}
+            {ses.gestor && o.tiene_clave && !clave && <Button size="sm" variant="ghost" onClick={verClave}>Ver PIN / patrón</Button>}
+          </div>
+
+          {modo === "clave" && <Card><CardContent className="p-3"><CargarClave ordenId={o.id} onListo={() => { setModo(""); leer(); }} /></CardContent></Card>}
+          {modo === "confirmar" && <Confirmar o={o} onListo={() => { setModo(""); leer(); }} actualizar={actualizar} />}
+          {modo === "terminar" && <Terminar o={o} onListo={onCambio} actualizar={actualizar} />}
+          {modo === "entregar" && <Entregar o={o} ses={ses} onListo={onCambio} actualizar={actualizar} />}
+
+          <div>
+            <h3 className="font-semibold mt-2">Historial</h3>
+            {eventos.map(e => <div key={e.id} className="text-xs text-muted-foreground">{fecha(e.created_at)} · {e.autor}: {e.texto}</div>)}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type Act = (cambios: any, ok: string) => Promise<boolean>;
+
+function Confirmar({ o, onListo, actualizar }: { o: any; onListo: () => void; actualizar: Act }) {
+  const [c, setC] = useState({ presupuesto: o.presupuesto != null ? String(o.presupuesto) : "", repuesto_desc: o.repuesto_desc || "", calidad: o.calidad || "", sena: "", sena_forma_pago: "" });
+  const ok = async () => {
+    const falta: string[] = [];
+    if (aNumero(c.presupuesto) == null) falta.push("presupuesto");
+    if (!c.repuesto_desc.trim()) falta.push("qué se va a hacer / repuesto");
+    if (!c.calidad) falta.push("calidad");
+    if (aNumero(c.sena) && !c.sena_forma_pago) falta.push("forma de pago de la seña");
+    if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
+    const cambios: any = {
+      confirmada: true, tipo_ingreso: "reparacion", presupuesto: aNumero(c.presupuesto), repuesto_desc: c.repuesto_desc.trim(), calidad: c.calidad,
+    };
+    if (aNumero(c.sena)) { cambios.sena = aNumero(c.sena); cambios.sena_forma_pago = c.sena_forma_pago; }
+    if (await actualizar(cambios, "Reparación confirmada")) onListo();
+  };
+  return (
+    <Card><CardContent className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <F label="Qué se va a hacer / repuesto *" full><Input value={c.repuesto_desc} onChange={e => setC({ ...c, repuesto_desc: e.target.value })} /></F>
+      <F label="Presupuesto *"><Input inputMode="decimal" value={c.presupuesto} onChange={e => setC({ ...c, presupuesto: e.target.value })} /></F>
+      <F label="Calidad *"><Elegir v={c.calidad} on={v => setC({ ...c, calidad: v })} opciones={CALIDADES} /></F>
+      <F label="Seña"><Input inputMode="decimal" value={c.sena} onChange={e => setC({ ...c, sena: e.target.value })} /></F>
+      <F label="Forma de pago"><Elegir v={c.sena_forma_pago} on={v => setC({ ...c, sena_forma_pago: v })} opciones={FORMAS_PAGO} /></F>
+      <p className="sm:col-span-2 text-sm text-muted-foreground">Si lleva repuesto, pasa a la lista de Repuestos a pedir.</p>
+      <div className="sm:col-span-2"><Button onClick={ok}>Confirmar reparación</Button></div>
+    </CardContent></Card>
+  );
+}
+
+function Terminar({ o, onListo, actualizar }: { o: any; onListo: () => void; actualizar: Act }) {
+  const [t, setT] = useState({ resultado: "", taller: o.taller || "", trabajo_realizado: o.trabajo_realizado || o.repuesto_desc || "", informe: "", costo_final: o.presupuesto != null ? String(o.presupuesto) : "" });
+  const ok = async () => {
+    const falta: string[] = [];
+    if (!t.resultado) falta.push("si se reparó o no");
+    if (!t.taller.trim()) falta.push("taller");
+    if (t.resultado === "reparada" && !t.trabajo_realizado.trim()) falta.push("qué se le hizo");
+    if (!t.informe.trim()) falta.push("informe para el cliente");
+    if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
+    if (await actualizar({ estado: "terminada", resultado: t.resultado, taller: t.taller.trim(), trabajo_realizado: t.trabajo_realizado.trim() || null,
+      informe: t.informe.trim(), costo_final: aNumero(t.costo_final) }, "Orden terminada")) onListo();
+  };
+  return (
+    <Card><CardContent className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="sm:col-span-2 flex gap-2">
+        <Button type="button" variant={t.resultado === "reparada" ? "default" : "outline"} onClick={() => setT({ ...t, resultado: "reparada" })}>Reparada</Button>
+        <Button type="button" variant={t.resultado === "sin_solucion" ? "destructive" : "outline"} onClick={() => setT({ ...t, resultado: "sin_solucion" })}>Sin solución</Button>
+      </div>
+      <F label="Taller *"><Input placeholder="Ej: Lucas, Illia, Tana" value={t.taller} onChange={e => setT({ ...t, taller: e.target.value })} /></F>
+      <F label="Costo final"><Input inputMode="decimal" value={t.costo_final} onChange={e => setT({ ...t, costo_final: e.target.value })} /></F>
+      <F label={`Qué se le hizo (todo lo que hizo el taller)${t.resultado === "reparada" ? " *" : ""}`} full>
+        <Textarea rows={2} value={t.trabajo_realizado} onChange={e => setT({ ...t, trabajo_realizado: e.target.value })} />
+      </F>
+      <F label="Informe para el cliente *" full>
+        <Textarea rows={2} placeholder={t.resultado === "sin_solucion" ? "Ej: la placa no tiene arreglo" : "Ej: sale ok, se probó carga y pantalla"} value={t.informe} onChange={e => setT({ ...t, informe: e.target.value })} />
+      </F>
+      <div className="sm:col-span-2"><Button onClick={ok}>Pasar a Terminadas</Button></div>
+    </CardContent></Card>
+  );
+}
+
+function Entregar({ o, ses, onListo, actualizar }: { o: any; ses: Ses; onListo: () => void; actualizar: Act }) {
+  const total = o.costo_final ?? o.presupuesto;
+  const saldoSugerido = total != null ? Math.max(0, Number(total) - Number(o.sena || 0)) : "";
+  const [e, setE] = useState({ saldo: String(saldoSugerido), saldo_forma_pago: "", retira_nombre: o.cliente_nombre || "", retira_dni: "", prueba_obs: "" });
+  const [pruebas, setPruebas] = useState<Record<string, boolean>>({});
+  const [conCliente, setConCliente] = useState(false);
+  const [fotos, setFotos] = useState<File[]>([]);
+  const [g, setG] = useState(false);
+  const ok = async () => {
+    const falta: string[] = [];
+    if (fotos.length === 0) falta.push("fotos de salida");
+    if (!Object.values(pruebas).some(Boolean)) falta.push("prueba de funciones");
+    if (!conCliente) falta.push("confirmar que se probó con el cliente");
+    if ((aNumero(e.saldo) || 0) > 0 && !e.saldo_forma_pago) falta.push("forma de pago del saldo");
+    if (!e.retira_nombre.trim()) falta.push("quién retira");
+    if (!e.retira_dni.trim()) falta.push("DNI de quien retira");
+    if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
+    setG(true);
+    try {
+      const rutas = await subirFotos(fotos, `${o.sucursal_id}/salida`);
+      if (await actualizar({ estado: "entregada", fotos_salida: rutas, prueba_funciones: pruebas, prueba_obs: e.prueba_obs.trim() || null,
+        saldo: aNumero(e.saldo), saldo_forma_pago: e.saldo_forma_pago || null, retira_nombre: e.retira_nombre.trim(), retira_dni: e.retira_dni.trim(),
+        entregada_por: ses.gestor ? ses.nombre : (leerVendedor() || ses.nombre) }, "Orden entregada")) onListo();
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setG(false);
+    }
+  };
+  return (
+    <Card><CardContent className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="sm:col-span-2 space-y-1">
+        <Label>Prueba de funciones con el cliente *</Label>
+        <div className="grid grid-cols-2 gap-2">
+          {FUNCIONES.map(([k, l]) => (
+            <label key={k} className="flex items-center gap-2 text-sm rounded-md border p-2">
+              <Checkbox checked={!!pruebas[k]} onCheckedChange={v => setPruebas(p => ({ ...p, [k]: !!v }))} />{l} OK
+            </label>
+          ))}
+        </div>
+      </div>
+      <F label="Observaciones de la prueba" full><Input value={e.prueba_obs} onChange={x => setE({ ...e, prueba_obs: x.target.value })} /></F>
+      <label className="sm:col-span-2 flex items-center gap-2 text-sm font-medium">
+        <Checkbox checked={conCliente} onCheckedChange={v => setConCliente(!!v)} />Probé el equipo delante del cliente
+      </label>
+      <div className="sm:col-span-2"><Label>Fotos de salida *</Label></div>
+      <Fotos fotos={fotos} setFotos={setFotos} texto="Sacar fotos de cómo sale" />
+      <F label={`Saldo${o.sena ? ` (seña ${plata(o.sena)})` : ""}`}><Input inputMode="decimal" value={e.saldo} onChange={x => setE({ ...e, saldo: x.target.value })} /></F>
+      <F label="Forma de pago del saldo"><Elegir v={e.saldo_forma_pago} on={v => setE({ ...e, saldo_forma_pago: v })} opciones={FORMAS_PAGO} /></F>
+      <F label="Quién retira *"><Input value={e.retira_nombre} onChange={x => setE({ ...e, retira_nombre: x.target.value })} /></F>
+      <F label="DNI *"><Input inputMode="numeric" value={e.retira_dni} onChange={x => setE({ ...e, retira_dni: x.target.value })} /></F>
+      <p className="sm:col-span-2 text-sm text-muted-foreground">Pedile el comprobante y que firme el retiro en el ticket.</p>
+      <div className="sm:col-span-2"><Button onClick={ok} disabled={g}>{g ? "Guardando..." : "Entregar"}</Button></div>
+    </CardContent></Card>
+  );
+}
+
+function Dato({ l, v }: { l: string; v: string }) {
+  return <div><span className="text-muted-foreground">{l}:</span> {v}</div>;
 }

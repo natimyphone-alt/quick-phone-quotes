@@ -33,9 +33,8 @@ function AppLayout() {
     { to: "/app/reclamos", label: "Pendientes", icon: MessageSquareWarning },
     { to: "/app/catalogo", label: "Catálogo", icon: Package },
     { to: "/app/historial", label: "Historial", icon: History },
-    ...(isAdmin
-      ? [{ to: "/app/configuracion", label: "Config", icon: Settings }]
-      : [{ to: "/app/ordenes", label: "Órdenes", icon: ClipboardList }]),
+    { to: "/app/ordenes", label: "Órdenes", icon: ClipboardList },
+    ...(isAdmin ? [{ to: "/app/configuracion", label: "Config", icon: Settings }] : []),
   ];
 
   return (
