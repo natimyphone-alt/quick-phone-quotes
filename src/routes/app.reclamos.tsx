@@ -32,7 +32,7 @@ const TEMAS = [
   { v: "producto", l: "Producto" },
   { v: "reparacion", l: "Reparación (reingreso)" },
   { v: "varios", l: "Varios" },
-  { v: "uso_nc", l: "Uso de nota de crédito (próximamente)", deshabilitado: true },
+  { v: "uso_nc", l: "Uso de nota de crédito", deshabilitado: false },
 ];
 // Temas de casos cargados antes de la etapa 1
 const TEMAS_VIEJOS = [
@@ -208,9 +208,10 @@ function ReclamosPage() {
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className={`grid w-full ${puedeGestionar ? "grid-cols-3" : "grid-cols-2"}`}>
+          <TabsList className={`grid w-full ${puedeGestionar ? "grid-cols-4" : "grid-cols-3"}`}>
             <TabsTrigger value="nuevo">Nuevo caso</TabsTrigger>
             <TabsTrigger value="casos">Casos</TabsTrigger>
+            <TabsTrigger value="nc">Notas de crédito</TabsTrigger>
             {puedeGestionar && <TabsTrigger value="resumen">Resumen</TabsTrigger>}
           </TabsList>
 
@@ -219,6 +220,9 @@ function ReclamosPage() {
           </TabsContent>
           <TabsContent value="casos">
             <ListaCasos puedeGestionar={puedeGestionar} recarga={recarga} />
+          </TabsContent>
+          <TabsContent value="nc">
+            <NotasCredito puedeGestionar={puedeGestionar} recarga={recarga} />
           </TabsContent>
           {puedeGestionar && (
             <TabsContent value="resumen">
@@ -267,10 +271,12 @@ function textoGrupo(c: any, local?: string, conFotos = false) {
     } else if (c.estado_producto) {
       l.push(`Estado: ${labelDe(ESTADOS_TODOS, c.estado_producto)}`);
     }
+  } else if (c.tipo === "uso_nc") {
+    l.push(`Nota de crédito: ${c.producto_u_orden || "-"}`);
   } else if (c.tema_detalle) {
     l.push(`Tema: ${c.tema_detalle}`);
   }
-  if (c.que_pasa) l.push(`${c.tipo === "reparacion" ? "Qué falla ahora" : "Qué pasa"}: ${c.que_pasa}`);
+  if (c.que_pasa) l.push(`${c.tipo === "reparacion" ? "Qué falla ahora" : c.tipo === "uso_nc" ? "Qué se lleva" : "Qué pasa"}: ${c.que_pasa}`);
   if (c.que_probamos) l.push(`Qué probamos: ${c.que_probamos}`);
   if (c.que_pide) l.push(`Pide: ${labelDe(QUE_PIDE_TODOS, c.que_pide)}`);
   if (c.amenaza_externa) l.push("ATENCIÓN: nombró Defensa del Consumidor, abogado o redes");
@@ -440,6 +446,7 @@ const FORM_VACIO = {
   rep_sena: "",
   rep_saldo: "",
   rep_estado_hoy: "",
+  nc_id: null as number | null,
 };
 
 const CAMPOS_REP = ["rep_fecha_ingreso", "rep_taller", "rep_trabajo", "rep_calidad", "rep_remito", "rep_presupuesto", "rep_sena", "rep_saldo", "rep_estado_hoy"] as const;
@@ -469,6 +476,8 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
   const esReparacion = tema === "reparacion";
   const esProd = tema === "producto";
   const esVarios = tema === "varios";
+  const esUsoNc = tema === "uso_nc";
+  const [ncElegida, setNcElegida] = useState<any>(null);
 
   const faltantes = () => {
     const f: string[] = [];
@@ -505,8 +514,9 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
       if (form.prod_liquidacion === null) f.push("¿se vendió en liquidación o promo?");
     }
     if (esVarios && vacio(form.tema_detalle)) f.push("de qué se trata");
-    if (vacio(form.que_pasa)) f.push(esVarios ? "qué pasa" : esReparacion ? "qué falla ahora" : "qué pasa");
-    if (!esVarios) {
+    if (esUsoNc && !form.nc_id) f.push("elegir la nota de crédito");
+    if (vacio(form.que_pasa)) f.push(esUsoNc ? "qué se lleva" : esVarios ? "qué pasa" : esReparacion ? "qué falla ahora" : "qué pasa");
+    if (!esVarios && !esUsoNc) {
       if (vacio(form.que_probamos)) f.push("qué probamos");
       if (esProd && !form.que_pide) f.push("qué pide el cliente");
       if (fotos.length === 0) f.push("al menos una foto");
@@ -516,7 +526,6 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
 
   const enviar = async () => {
     if (!user) return;
-    if (tema === "uso_nc") return toast.error("El uso de nota de crédito llega en la próxima etapa");
     const falta = faltantes();
     if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
     setEnviando(true);
@@ -535,6 +544,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
       const datos: Record<string, any> = { ...form, user_id: user.id, fotos: rutas };
       const vaciar = (campos: readonly string[]) => campos.forEach(k => (datos[k] = null));
       if (!datos.prod_fallado) datos.prod_falla = null;
+      if (!esUsoNc) datos.nc_id = null;
       if (!datos.prod_marcas_uso) datos.prod_marcas_desc = null;
       if (esReparacion) {
         datos.forma_pago = "Reparación (ver seña y saldo)";
@@ -548,6 +558,18 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
         datos.estado_producto = null;
         datos.tema_detalle = null;
         vaciar(CAMPOS_REP);
+      } else if (esUsoNc) {
+        datos.producto_u_orden = null;
+        datos.fecha_compra = null;
+        datos.forma_pago = null;
+        datos.con_ticket = false;
+        datos.es_original_marca = false;
+        datos.estado_producto = null;
+        datos.tema_detalle = null;
+        datos.que_probamos = null;
+        datos.que_pide = null;
+        vaciar(CAMPOS_REP);
+        vaciar(CAMPOS_PROD);
       } else {
         // Varios
         datos.producto_u_orden = datos.producto_u_orden?.trim() || null;
@@ -579,6 +601,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
     setCreado(null);
     setFotos([]);
     setFotosCreado([]);
+    setNcElegida(null);
     setForm({ ...FORM_VACIO, sucursal_id: form.sucursal_id, atendido_por: form.atendido_por });
   };
 
@@ -603,13 +626,23 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
           <F label="Vendedor *"><Input value={form.atendido_por} onChange={e => set("atendido_por", e.target.value)} /></F>
 
           <F label="Tema *" full>
-            <Select value={form.tipo} onValueChange={v => setForm(f => ({ ...f, tipo: v, estado_producto: "", rep_calidad: "" }))}>
+            <Select value={form.tipo} onValueChange={v => { setNcElegida(null); setForm(f => ({ ...f, tipo: v, estado_producto: "", rep_calidad: "", nc_id: null })); }}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 {TEMAS.map(o => <SelectItem key={o.v} value={o.v} disabled={o.deshabilitado}>{o.l}</SelectItem>)}
               </SelectContent>
             </Select>
           </F>
+
+          {esUsoNc && (
+            <BuscarNC sucursalId={form.sucursal_id} elegida={ncElegida}
+              onElegir={nc => {
+                setNcElegida(nc);
+                setForm(f => ({ ...f, nc_id: nc?.id ?? null,
+                  cliente_nombre: nc ? (f.cliente_nombre || nc.cliente_nombre) : f.cliente_nombre,
+                  cliente_telefono: nc ? (f.cliente_telefono || nc.cliente_telefono) : f.cliente_telefono }));
+              }} />
+          )}
 
           <F label="Nombre del cliente *"><Input value={form.cliente_nombre} onChange={e => set("cliente_nombre", e.target.value)} /></F>
           <F label="Teléfono del cliente *">
@@ -721,11 +754,12 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
             </F>
           )}
 
-          {tema !== "uso_nc" && (
+          {(
             <>
-              <F label={esReparacion ? "Qué falla ahora (en una frase) *" : esVarios ? "Contá qué pasa *" : "Qué pasa (en una frase) *"} full>
-                <Textarea rows={2} placeholder={esReparacion ? "Ej: la pantalla quedó sin imagen" : esVarios ? "Todo lo que haga falta para entender el caso" : "Ej: compró el modelo equivocado"} value={form.que_pasa} onChange={e => set("que_pasa", e.target.value)} />
+              <F label={esUsoNc ? "Qué se lleva con la nota de crédito *" : esReparacion ? "Qué falla ahora (en una frase) *" : esVarios ? "Contá qué pasa *" : "Qué pasa (en una frase) *"} full>
+                <Textarea rows={2} placeholder={esUsoNc ? "Ej: auriculares JBL Tune 520" : esReparacion ? "Ej: la pantalla quedó sin imagen" : esVarios ? "Todo lo que haga falta para entender el caso" : "Ej: compró el modelo equivocado"} value={form.que_pasa} onChange={e => set("que_pasa", e.target.value)} />
               </F>
+              {!esUsoNc && <>
               <F label={esVarios ? "Qué probamos o qué hicimos (si aplica)" : "Qué probamos en el local *"} full>
                 <Textarea rows={2} placeholder="Ej: lo cargamos 30 min y probamos con otro cargador: sigue igual" value={form.que_probamos} onChange={e => set("que_probamos", e.target.value)} />
               </F>
@@ -744,8 +778,9 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
                 </F>
               )}
               <Si label="Nombró Defensa del Consumidor, un abogado o las redes" v={form.amenaza_externa} on={v => set("amenaza_externa", v)} full />
+              </>}
 
-              <div className="sm:col-span-2 space-y-2">
+              {!esUsoNc && <div className="sm:col-span-2 space-y-2">
                 <Label>
                   {esReparacion ? "Fotos del equipo como vuelve y de la orden de ingreso *"
                     : esVarios ? "Fotos (si hacen falta)" : "Fotos del producto, el packaging y el ticket *"}
@@ -771,7 +806,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
                     ))}
                   </div>
                 )}
-              </div>
+              </div>}
 
               <div className="sm:col-span-2">
                 <Button onClick={enviar} disabled={enviando} className="w-full h-11" size="lg">
@@ -789,6 +824,8 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
 function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; local?: string; fotos: File[]; otroCaso: () => void; irACasos: () => void }) {
   const ui = COLOR_UI[caso.color] ?? COLOR_UI.amarillo;
   const [avisado, setAvisado] = useState(false);
+  const [cargarNC, setCargarNC] = useState(false);
+  const [ncCargada, setNcCargada] = useState<any>(null);
   const mandarFrase = () =>
     abrirWhatsApp(telWhatsApp(caso.cliente_telefono), `Hola ${caso.cliente_nombre}, te escribimos de MyPhone. Tu número de caso es ${caso.numero}. ${FRASE_FIJA}`);
 
@@ -802,10 +839,21 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
 
         {caso.color === "verde" && (
           <div className="space-y-2">
-            {pideDevolucion(caso) ? (
+            {caso.tipo === "uso_nc" ? (
+              <>
+                <p className="text-lg font-semibold flex items-center gap-2"><CheckCircle2 className="w-5 h-5 text-success" />Podés usar la nota de crédito.</p>
+                <p className="text-sm">{caso.producto_u_orden}. Quedó marcada como usada.</p>
+              </>
+            ) : pideDevolucion(caso) ? (
               <>
                 <p className="text-lg font-semibold flex items-center gap-2"><CheckCircle2 className="w-5 h-5 text-success" />Podés hacer la nota de crédito.</p>
                 <p className="text-sm">Mandá la foto de la nota de crédito al grupo de pendientes.</p>
+                {ncCargada ? (
+                  <p className="text-sm flex items-center gap-1"><CheckCircle2 className="w-4 h-4 text-success" />Cargada como <b>{ncCargada.numero}</b>.</p>
+                ) : (
+                  <Button variant="outline" onClick={() => setCargarNC(true)}>Cargar la nota de crédito emitida</Button>
+                )}
+                {cargarNC && <CargarNC reclamo={caso} onClose={() => setCargarNC(false)} onCargada={nc => { setNcCargada(nc); setCargarNC(false); }} />}
               </>
             ) : (
               <>
@@ -986,6 +1034,21 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
   const [guardando, setGuardando] = useState(false);
   const [avisadoAt, setAvisadoAt] = useState<string | null>(caso.avisado_grupo_at);
   const [avisadoResAt, setAvisadoResAt] = useState<string | null>(caso.avisado_resolucion_at);
+  const [cargarNC, setCargarNC] = useState(false);
+  const [ncNro, setNcNro] = useState("");
+  const [ncUso, setNcUso] = useState<any>(null);
+  const leerNcUso = () => {
+    if (!caso.nc_id) return;
+    db.from("notas_credito").select("*").eq("id", caso.nc_id).single()
+      .then(async ({ data }: any) => data && setNcUso((await conNombreLocal([data]))[0]));
+  };
+  useEffect(leerNcUso, [caso.nc_id]);
+  const marcarNcUsada = async () => {
+    const { error } = await db.rpc("nc_marcar_usada", { p_id: caso.nc_id, p_reclamo: caso.id });
+    if (error) return toast.error(error.message);
+    toast.success("Nota de crédito marcada como usada");
+    leerNcUso();
+  };
 
   // Descarga las fotos del caso para poder compartirlas en el grupo
   const archivosFotos = async () =>
@@ -1104,14 +1167,24 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
           <div><b>{caso.tipo === "reparacion" ? "Qué falla ahora" : "Qué pasa"}:</b> {caso.que_pasa}</div>
           {caso.que_probamos && <div><b>Qué probamos:</b> {caso.que_probamos}</div>}
           {caso.resolucion && <div><b>Resolución:</b> {caso.resolucion}</div>}
-          {pideDevolucion(caso) && caso.nota_credito_autorizada_por && !caso.nota_credito_nro && (
-            <p className="rounded-md border border-success bg-success/10 p-3">
-              <b>Nota de crédito autorizada.</b> El local la emite en el sistema por el total y le avisa al cliente.
-            </p>
+          {caso.nota_credito_autorizada_por && !caso.nota_credito_nro && !ncNro && (
+            <div className="rounded-md border border-success bg-success/10 p-3 space-y-2">
+              <p><b>Nota de crédito autorizada.</b> El local la emite en el sistema por el total, le avisa al cliente y la carga acá con la foto.</p>
+              <Button size="sm" variant="outline" onClick={() => setCargarNC(true)}>Cargar la nota de crédito emitida</Button>
+            </div>
           )}
           {caso.nota_credito_autorizada_por && (
-            <div><b>Nota de crédito:</b> autorizada por {caso.nota_credito_autorizada_por}{caso.nota_credito_nro ? ` · N° ${caso.nota_credito_nro}` : ""}</div>
+            <div><b>Nota de crédito:</b> autorizada por {caso.nota_credito_autorizada_por}{(ncNro || caso.nota_credito_nro) ? ` · ${ncNro || caso.nota_credito_nro}` : ""}</div>
           )}
+          {caso.tipo === "uso_nc" && ncUso && (
+            <div className="rounded-md border p-3 space-y-2">
+              <div><b>Nota de crédito:</b> {ncUso.numero} · ${fmtMonto(ncUso.monto)} · {ncUso.sucursal_nombre} · {NC_ESTADOS[ncUso.estado]}</div>
+              {puedeGestionar && ncUso.estado !== "usada" && (
+                <Button size="sm" variant="outline" onClick={marcarNcUsada}>Marcar {ncUso.numero} como usada</Button>
+              )}
+            </div>
+          )}
+          {cargarNC && <CargarNC reclamo={caso} onClose={() => setCargarNC(false)} onCargada={nc => { setNcNro(nc.numero); setCargarNC(false); onGuardado(); }} />}
 
           {urls.length > 0 && (
             <div className="flex flex-wrap gap-2">
@@ -1168,11 +1241,6 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
                 <F label="Qué se decidió / qué se le dijo al cliente" full>
                   <Textarea rows={2} value={g.resolucion} onChange={e => setG({ ...g, resolucion: e.target.value })} />
                 </F>
-                {(pideDevolucion(caso) || caso.nota_credito_autorizada_por) && (
-                  <F label="N° de nota de crédito (cuando se emita)">
-                    <Input value={g.nota_credito_nro} onChange={e => setG({ ...g, nota_credito_nro: e.target.value })} />
-                  </F>
-                )}
                 <div className="sm:col-span-2 flex flex-wrap gap-2">
                   <Button onClick={() => guardar()} disabled={guardando}>Guardar</Button>
                   {pideDevolucion(caso) && !caso.nota_credito_autorizada_por && (
@@ -1323,6 +1391,294 @@ function AjusteFila({ c, onGuardar }: { c: any; onGuardar: (clave: string, valor
 // ------------------------------------------------------------------
 // Piezas chicas
 // ------------------------------------------------------------------
+// ------------------------------------------------------------------
+// 5. Notas de crédito
+// ------------------------------------------------------------------
+const NC_ESTADOS: Record<string, string> = { pendiente: "Pendiente de autorizar", autorizada: "Autorizada, sin usar", usada: "Usada" };
+const NC_BADGE: Record<string, string> = {
+  pendiente: "bg-warning text-warning-foreground",
+  autorizada: "bg-success text-success-foreground",
+  usada: "bg-muted text-muted-foreground",
+};
+const fmtMonto = (n: any) => Number(n || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 });
+// Saca caracteres que rompen la búsqueda
+const limpiarBusqueda = (t: string) => t.replace(/[,()%*]/g, " ").trim();
+
+async function buscarNotas(texto: string) {
+  const t = limpiarBusqueda(texto);
+  let q = db.from("notas_credito").select("*").order("created_at", { ascending: false }).limit(15);
+  if (t) {
+    const num = t.toUpperCase().replace(/^NC-?\s*/, "");
+    if (/^\d{1,5}$/.test(num)) q = q.or(`numero.eq.NC-${num.padStart(4, "0")},cliente_telefono.ilike.%${num}%`);
+    else q = q.or(`numero.ilike.%${t}%,cliente_nombre.ilike.%${t}%,cliente_telefono.ilike.%${t}%`);
+  }
+  const { data, error } = await q;
+  if (error) { toast.error(`No se pudieron leer las notas de crédito: ${error.message}`); return []; }
+  return conNombreLocal(data || []);
+}
+
+function NcFila({ nc }: { nc: any }) {
+  return (
+    <div className="space-y-0.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold">{nc.numero}</span>
+        <Badge className={NC_BADGE[nc.estado]}>{NC_ESTADOS[nc.estado]}</Badge>
+        {nc.es_vieja && <Badge variant="outline">Vieja</Badge>}
+        <span className="font-semibold">${fmtMonto(nc.monto)}</span>
+      </div>
+      <div className="text-sm"><b>{nc.cliente_nombre}</b> · {nc.cliente_telefono} · {nc.sucursal_nombre || "-"}</div>
+      <div className="text-xs text-muted-foreground">{nc.motivo} · cargada {fecha(nc.created_at)}{nc.cargada_por ? ` por ${nc.cargada_por}` : ""}</div>
+    </div>
+  );
+}
+
+// Buscador de notas de crédito para el tema "Uso de nota de crédito"
+function BuscarNC({ sucursalId, elegida, onElegir }: { sucursalId: string; elegida: any; onElegir: (nc: any) => void }) {
+  const [texto, setTexto] = useState("");
+  const [res, setRes] = useState<any[] | null>(null);
+  const [buscando, setBuscando] = useState(false);
+  const buscar = async () => {
+    if (!limpiarBusqueda(texto)) return toast.error("Escribí el número (NC-0001), el nombre o el teléfono del cliente");
+    setBuscando(true);
+    setRes(await buscarNotas(texto));
+    setBuscando(false);
+  };
+
+  if (elegida) {
+    const otroLocal = sucursalId && String(elegida.sucursal_id) !== String(sucursalId);
+    const aviso = elegida.estado === "usada" ? `Ya se usó el ${fecha(elegida.usada_at)}: va a salir amarillo.`
+      : elegida.estado === "pendiente" ? "Todavía no está autorizada: va a salir amarillo y lo decide el encargado."
+      : otroLocal ? `Es de otro local (${elegida.sucursal_nombre}): va a salir amarillo y lo decide el encargado.`
+      : "Está autorizada y es de este local: va a salir verde.";
+    const ok = elegida.estado === "autorizada" && !otroLocal;
+    return (
+      <div className={`sm:col-span-2 rounded-md border-2 p-3 space-y-2 ${ok ? "border-success bg-success/10" : "border-warning bg-warning/10"}`}>
+        <NcFila nc={elegida} />
+        <p className="text-sm font-medium">{aviso}</p>
+        <Button size="sm" variant="outline" onClick={() => onElegir(null)}>Elegir otra</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="sm:col-span-2 space-y-2">
+      <Label>Nota de crédito *</Label>
+      <div className="flex gap-2">
+        <Input placeholder="N° (NC-0001), nombre o teléfono del cliente" value={texto}
+          onChange={e => setTexto(e.target.value)} onKeyDown={e => e.key === "Enter" && buscar()} />
+        <Button type="button" onClick={buscar} disabled={buscando}><Search className="w-4 h-4 mr-1" />Buscar</Button>
+      </div>
+      {res && res.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          No se encontró. Si es una nota de crédito vieja, cargala primero en la pestaña <b>Notas de crédito</b> con su foto.
+        </p>
+      )}
+      {res && res.map(nc => (
+        <button key={nc.id} type="button" onClick={() => onElegir(nc)}
+          className="w-full text-left rounded-md border p-3 hover:bg-muted">
+          <NcFila nc={nc} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Carga de una nota de crédito emitida en el sistema (con foto)
+function CargarNC({ reclamo, onClose, onCargada }: { reclamo?: any; onClose: () => void; onCargada: (nc: any) => void }) {
+  const { user } = useAuth();
+  const sesion = useSesion();
+  const [locales, setLocales] = useState<Local[]>([]);
+  const [f, setF] = useState({
+    sucursal_id: String(reclamo?.sucursal_id ?? (sesion.modo === "local" ? sesion.sucursal_id : "") ?? ""),
+    cliente_nombre: reclamo?.cliente_nombre ?? "",
+    cliente_telefono: reclamo?.cliente_telefono ?? "",
+    monto: "",
+    motivo: reclamo ? `Caso ${reclamo.numero}: ${reclamo.tipo === "reparacion" ? "reingreso de reparación" : "devolución"}` : "",
+    nro_sistema: "",
+    es_vieja: false,
+  });
+  const [foto, setFoto] = useState<File | null>(null);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { cargarLocales().then(setLocales); }, []);
+  const set = (k: keyof typeof f, v: any) => setF(x => ({ ...x, [k]: v }));
+  const elegirLocal = sesion.modo === "encargado" && !reclamo;
+
+  const guardar = async () => {
+    const falta: string[] = [];
+    const monto = Number(String(f.monto).replace(/\./g, "").replace(",", "."));
+    if (!f.sucursal_id) falta.push("local");
+    if (!f.cliente_nombre.trim()) falta.push("nombre del cliente");
+    if (f.cliente_telefono.replace(/\D/g, "").length < 8) falta.push("teléfono del cliente");
+    if (!(monto > 0)) falta.push("monto");
+    if (!f.motivo.trim()) falta.push("motivo");
+    if (!foto) falta.push("foto de la nota de crédito");
+    if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
+    setGuardando(true);
+    try {
+      const blob = await comprimirImagen(foto!);
+      const ruta = `nc/${f.sucursal_id}/${Date.now()}.jpg`;
+      const up = await supabase.storage.from("reclamos").upload(ruta, blob, { contentType: "image/jpeg" });
+      if (up.error) throw new Error(`No se pudo subir la foto: ${up.error.message}`);
+      const { data, error } = await db.from("notas_credito").insert({
+        sucursal_id: Number(f.sucursal_id),
+        cliente_nombre: f.cliente_nombre.trim(),
+        cliente_telefono: f.cliente_telefono.trim(),
+        monto,
+        motivo: f.motivo.trim(),
+        nro_sistema: f.nro_sistema.trim() || null,
+        es_vieja: !reclamo && f.es_vieja,
+        reclamo_id: reclamo?.id ?? null,
+        foto: ruta,
+        cargada_por: sesion.nombre,
+        user_id: user?.id,
+      }).select("*").single();
+      if (error) throw new Error(error.message);
+      toast.success(`Nota de crédito cargada: ${data.numero} (${NC_ESTADOS[data.estado]})`);
+      onCargada(data);
+    } catch (e: any) {
+      toast.error(e.message || "No se pudo cargar la nota de crédito");
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}>
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>Cargar nota de crédito{reclamo ? ` del caso ${reclamo.numero}` : ""}</DialogTitle></DialogHeader>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {elegirLocal && (
+            <F label="Local *" full>
+              <Select value={f.sucursal_id} onValueChange={v => set("sucursal_id", v)}>
+                <SelectTrigger><SelectValue placeholder="Elegí el local" /></SelectTrigger>
+                <SelectContent>{locales.map(l => <SelectItem key={l.id} value={l.id}>{l.nombre}</SelectItem>)}</SelectContent>
+              </Select>
+            </F>
+          )}
+          <F label="Nombre del cliente *"><Input value={f.cliente_nombre} onChange={e => set("cliente_nombre", e.target.value)} /></F>
+          <F label="Teléfono del cliente *"><Input inputMode="tel" value={f.cliente_telefono} onChange={e => set("cliente_telefono", e.target.value)} /></F>
+          <F label="Monto *"><Input inputMode="decimal" placeholder="Ej: 15000" value={f.monto} onChange={e => set("monto", e.target.value)} /></F>
+          <F label="N° en el sistema (si figura)"><Input value={f.nro_sistema} onChange={e => set("nro_sistema", e.target.value)} /></F>
+          <F label="Motivo *" full><Input placeholder="Ej: devolución de auriculares" value={f.motivo} onChange={e => set("motivo", e.target.value)} /></F>
+          {!reclamo && (
+            <Si label="Es una nota de crédito vieja (emitida antes de usar la app)" v={f.es_vieja} on={v => set("es_vieja", v)} full />
+          )}
+          <div className="sm:col-span-2 space-y-2">
+            <Label>Foto de la nota de crédito *</Label>
+            <label className="flex items-center justify-center gap-2 border-2 border-dashed rounded-lg p-4 cursor-pointer hover:bg-muted text-sm">
+              <Camera className="w-5 h-5" /> {foto ? "Cambiar foto" : "Sacar o elegir foto"}
+              <input type="file" accept="image/*" className="hidden" onChange={e => { setFoto(e.target.files?.[0] || null); e.target.value = ""; }} />
+            </label>
+            {foto && <img src={URL.createObjectURL(foto)} alt="" className="w-24 h-24 object-cover rounded-md border" />}
+          </div>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {reclamo?.nota_credito_autorizada_por
+            ? "Como el caso ya está autorizado, la nota de crédito queda autorizada."
+            : "Queda pendiente hasta que la autorice un encargado o administrador."}
+        </p>
+        <div className="flex gap-2">
+          <Button onClick={guardar} disabled={guardando}>{guardando ? "Guardando..." : "Guardar nota de crédito"}</Button>
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Pestaña "Notas de crédito"
+function NotasCredito({ puedeGestionar, recarga }: { puedeGestionar: boolean; recarga: number }) {
+  const sesion = useSesion();
+  const [filtro, setFiltro] = useState(puedeGestionar ? "pendiente" : "autorizada");
+  const [soloLocal, setSoloLocal] = useState(!puedeGestionar);
+  const [texto, setTexto] = useState("");
+  const [lista, setLista] = useState<any[]>([]);
+  const [cargando, setCargando] = useState(false);
+  const [cargar, setCargar] = useState(false);
+  const [r, setR] = useState(0);
+
+  useEffect(() => {
+    setCargando(true);
+    let q = db.from("notas_credito").select("*").order("created_at", { ascending: false }).limit(200);
+    if (filtro !== "todas") q = q.eq("estado", filtro);
+    if (soloLocal && sesion.sucursal_id) q = q.eq("sucursal_id", sesion.sucursal_id);
+    const t = limpiarBusqueda(texto);
+    if (t) {
+      const num = t.toUpperCase().replace(/^NC-?\s*/, "");
+      if (/^\d{1,5}$/.test(num)) q = q.or(`numero.eq.NC-${num.padStart(4, "0")},cliente_telefono.ilike.%${num}%`);
+      else q = q.or(`numero.ilike.%${t}%,cliente_nombre.ilike.%${t}%,cliente_telefono.ilike.%${t}%`);
+    }
+    q.then(async ({ data, error }: any) => {
+      if (error) toast.error(`No se pudieron leer las notas de crédito: ${error.message}`);
+      setLista(await conNombreLocal(data || []));
+      setCargando(false);
+    });
+  }, [filtro, soloLocal, texto, recarga, r]);
+
+  const verFoto = async (ruta: string) => {
+    const { data, error } = await supabase.storage.from("reclamos").createSignedUrl(ruta, 3600);
+    if (error || !data) return toast.error("No se pudo abrir la foto");
+    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+  };
+  const autorizar = async (id: number) => {
+    const { error } = await db.rpc("nc_autorizar", { p_id: id });
+    if (error) return toast.error(error.message);
+    toast.success("Nota de crédito autorizada");
+    setR(x => x + 1);
+  };
+  const marcarUsada = async (id: number) => {
+    const { error } = await db.rpc("nc_marcar_usada", { p_id: id, p_reclamo: null });
+    if (error) return toast.error(error.message);
+    toast.success("Nota de crédito marcada como usada");
+    setR(x => x + 1);
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2 items-center">
+        <Button onClick={() => setCargar(true)}><Camera className="w-4 h-4 mr-1" />Cargar nota de crédito</Button>
+        <Select value={filtro} onValueChange={setFiltro}>
+          <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="pendiente">Pendientes de autorizar</SelectItem>
+            <SelectItem value="autorizada">Autorizadas, sin usar</SelectItem>
+            <SelectItem value="usada">Usadas</SelectItem>
+            <SelectItem value="todas">Todas</SelectItem>
+          </SelectContent>
+        </Select>
+        {sesion.modo === "local" && (
+          <label className="flex items-center gap-2 text-sm">
+            <Switch checked={soloLocal} onCheckedChange={setSoloLocal} /> Solo este local
+          </label>
+        )}
+      </div>
+      <div className="relative">
+        <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
+        <Input className="pl-9" placeholder="Buscar por N° (NC-0001), nombre o teléfono" value={texto} onChange={e => setTexto(e.target.value)} />
+      </div>
+
+      {cargando && <p className="text-muted-foreground text-sm">Cargando...</p>}
+      {!cargando && lista.length === 0 && <p className="text-muted-foreground text-sm py-6 text-center">No hay notas de crédito con este filtro.</p>}
+      {lista.map(nc => (
+        <Card key={nc.id}>
+          <CardContent className="p-3 space-y-2">
+            <NcFila nc={nc} />
+            {nc.estado === "autorizada" && nc.autorizada_por && <div className="text-xs">Autorizó: {nc.autorizada_por}</div>}
+            {nc.estado === "usada" && <div className="text-xs">Usada el {fecha(nc.usada_at)}{nc.usada_por ? ` por ${nc.usada_por}` : ""}</div>}
+            {nc.nro_sistema && <div className="text-xs">N° en el sistema: {nc.nro_sistema}</div>}
+            <div className="flex flex-wrap gap-2">
+              {nc.foto && <Button size="sm" variant="outline" onClick={() => verFoto(nc.foto)}>Ver foto</Button>}
+              {puedeGestionar && nc.estado === "pendiente" && <Button size="sm" onClick={() => autorizar(nc.id)}>Autorizar</Button>}
+              {puedeGestionar && nc.estado !== "usada" && <Button size="sm" variant="outline" onClick={() => marcarUsada(nc.id)}>Marcar como usada</Button>}
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+
+      {cargar && <CargarNC onClose={() => setCargar(false)} onCargada={() => { setCargar(false); setFiltro("todas"); setR(x => x + 1); }} />}
+    </div>
+  );
+}
+
 function F({ label, children, full }: { label: string; children: React.ReactNode; full?: boolean }) {
   return <div className={`space-y-1.5 ${full ? "sm:col-span-2" : ""}`}><Label>{label}</Label>{children}</div>;
 }
