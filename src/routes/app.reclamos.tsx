@@ -255,7 +255,7 @@ function textoGrupo(c: any, local?: string, conFotos = false) {
     l.push(`Presupuesto: ${c.rep_presupuesto || "-"}`);
     l.push(`Seña: ${c.rep_sena || "-"}`);
     l.push(`Saldo: ${c.rep_saldo || "-"}`);
-    l.push(`Cómo vuelve: ${labelDe(ESTADOS_TODOS, c.estado_producto)}`);
+    l.push(`Cómo vuelve: ${c.rep_estado_hoy || labelDe(ESTADOS_TODOS, c.estado_producto)}`);
   } else if (esProducto(c)) {
     l.push(`Producto: ${c.producto_u_orden}${c.es_original_marca ? " (ORIGINAL)" : ""}`);
     l.push(`Compró: ${fechaCorta(c.fecha_compra)} · Pagó con: ${c.forma_pago} · Ticket: ${c.con_ticket ? "Sí" : "No"}`);
@@ -439,9 +439,10 @@ const FORM_VACIO = {
   rep_presupuesto: "",
   rep_sena: "",
   rep_saldo: "",
+  rep_estado_hoy: "",
 };
 
-const CAMPOS_REP = ["rep_fecha_ingreso", "rep_taller", "rep_trabajo", "rep_calidad", "rep_remito", "rep_presupuesto", "rep_sena", "rep_saldo"] as const;
+const CAMPOS_REP = ["rep_fecha_ingreso", "rep_taller", "rep_trabajo", "rep_calidad", "rep_remito", "rep_presupuesto", "rep_sena", "rep_saldo", "rep_estado_hoy"] as const;
 const CAMPOS_PROD = ["prod_fallado", "prod_falla", "prod_completo", "prod_packaging_ok", "prod_marcas_uso", "prod_marcas_desc", "prod_liquidacion"] as const;
 
 function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal: boolean; onCreado: () => void; irACasos: () => void }) {
@@ -489,7 +490,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
       if (vacio(form.rep_presupuesto)) f.push("presupuesto que se pasó");
       if (vacio(form.rep_sena)) f.push("seña (cuándo y cómo pagó)");
       if (vacio(form.rep_saldo)) f.push("saldo (cuándo y cómo pagó)");
-      if (!form.estado_producto) f.push("cómo vuelve el equipo");
+      if (vacio(form.rep_estado_hoy)) f.push("cómo vuelve el equipo hoy");
     }
     if (esProd) {
       if (vacio(form.producto_u_orden)) f.push("producto");
@@ -507,7 +508,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
     if (vacio(form.que_pasa)) f.push(esVarios ? "qué pasa" : esReparacion ? "qué falla ahora" : "qué pasa");
     if (!esVarios) {
       if (vacio(form.que_probamos)) f.push("qué probamos");
-      if (!form.que_pide) f.push("qué pide el cliente");
+      if (esProd && !form.que_pide) f.push("qué pide el cliente");
       if (fotos.length === 0) f.push("al menos una foto");
     }
     return f;
@@ -540,6 +541,8 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
         datos.con_ticket = true;
         datos.es_original_marca = false;
         datos.tema_detalle = null;
+        datos.estado_producto = null;
+        datos.que_pide = null;
         vaciar(CAMPOS_PROD);
       } else if (esProd) {
         datos.estado_producto = null;
@@ -651,11 +654,10 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
               </F>
 
               <Seccion titulo="Cómo vuelve hoy" />
-              <F label="Estado del equipo hoy *" full>
-                <Select value={form.estado_producto} onValueChange={v => set("estado_producto", v)}>
-                  <SelectTrigger><SelectValue placeholder="Elegí" /></SelectTrigger>
-                  <SelectContent>{ESTADOS_EQUIPO.map(o => <SelectItem key={o.v} value={o.v}>{o.l}</SelectItem>)}</SelectContent>
-                </Select>
+              <F label="¿Cómo vuelve el equipo hoy? *" full>
+                <Textarea rows={3}
+                  placeholder="Describí golpes, rayas, humedad o si falta algo, comparado con la orden de ingreso. Ej: rayón nuevo en la esquina de abajo a la derecha, el resto igual que en la foto de ingreso"
+                  value={form.rep_estado_hoy} onChange={e => set("rep_estado_hoy", e.target.value)} />
               </F>
             </>
           )}
@@ -728,12 +730,19 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
                 <Textarea rows={2} placeholder="Ej: lo cargamos 30 min y probamos con otro cargador: sigue igual" value={form.que_probamos} onChange={e => set("que_probamos", e.target.value)} />
               </F>
 
-              <F label={esVarios ? "Qué pide el cliente (si aplica)" : "Qué pide el cliente *"}>
-                <Select value={form.que_pide} onValueChange={v => set("que_pide", v)}>
-                  <SelectTrigger><SelectValue placeholder="Elegí" /></SelectTrigger>
-                  <SelectContent>{QUE_PIDE.map(o => <SelectItem key={o.v} value={o.v}>{o.l}</SelectItem>)}</SelectContent>
-                </Select>
-              </F>
+              {esReparacion ? (
+                <p className="sm:col-span-2 text-sm rounded-md bg-warning/10 border border-warning p-3">
+                  El equipo pasa a <b>diagnóstico</b>: el técnico revisa si falló el repuesto o si es por mal uso.
+                  No le prometas nada al cliente: decile que lo revisa el técnico y le avisamos.
+                </p>
+              ) : (
+                <F label={esVarios ? "Qué pide el cliente (si aplica)" : "Qué pide el cliente *"}>
+                  <Select value={form.que_pide} onValueChange={v => set("que_pide", v)}>
+                    <SelectTrigger><SelectValue placeholder="Elegí" /></SelectTrigger>
+                    <SelectContent>{QUE_PIDE.map(o => <SelectItem key={o.v} value={o.v}>{o.l}</SelectItem>)}</SelectContent>
+                  </Select>
+                </F>
+              )}
               <Si label="Nombró Defensa del Consumidor, un abogado o las redes" v={form.amenaza_externa} on={v => set("amenaza_externa", v)} full />
 
               <div className="sm:col-span-2 space-y-2">
@@ -741,6 +750,9 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
                   {esReparacion ? "Fotos del equipo como vuelve y de la orden de ingreso *"
                     : esVarios ? "Fotos (si hacen falta)" : "Fotos del producto, el packaging y el ticket *"}
                 </Label>
+                {esReparacion && (
+                  <p className="text-sm text-muted-foreground">Sacá fotos de frente, dorso y bordes, y de cualquier marca nueva.</p>
+                )}
                 <label className="flex items-center justify-center gap-2 border-2 border-dashed rounded-lg p-4 cursor-pointer hover:bg-muted text-sm">
                   <Camera className="w-5 h-5" /> Sacar o elegir fotos
                   <input type="file" accept="image/*" multiple className="hidden"
@@ -1056,7 +1068,7 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
                 <Dato l="Presupuesto" v={caso.rep_presupuesto || "—"} />
                 <Dato l="Seña" v={caso.rep_sena || "—"} />
                 <Dato l="Saldo" v={caso.rep_saldo || "—"} />
-                <Dato l="Cómo vuelve" v={labelDe(ESTADOS_TODOS, caso.estado_producto)} />
+                <Dato l="Cómo vuelve" v={caso.rep_estado_hoy || labelDe(ESTADOS_TODOS, caso.estado_producto)} />
               </>
             ) : esProducto(caso) ? (
               <>
