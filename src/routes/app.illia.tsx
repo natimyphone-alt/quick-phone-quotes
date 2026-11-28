@@ -1,3 +1,4 @@
+import { SoloSi } from "@/components/SoloSi";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,7 +21,7 @@ import { toast } from "sonner";
 import { FileDown, Save, Search, Check, Loader2 } from "lucide-react";
 
 export const Route = createFileRoute("/app/illia")({
-  component: IlliaPage,
+  component: () => <SoloSi seccion="presupuestos"><IlliaPage /></SoloSi>,
 });
 
 type TipoReparacion = "Módulo" | "Batería";

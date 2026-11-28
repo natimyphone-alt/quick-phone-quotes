@@ -1,6 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
+import { puedeVer, type Seccion } from "@/lib/permisos";
+
+const SECCION: Record<string, Seccion> = {
+  "/app/illia": "presupuestos", "/app/ordenes": "ordenes", "/app/reclamos": "pendientes",
+  "/app/catalogo": "catalogo", "/app/historial": "historial",
+};
 import { Wrench, History, Settings, ClipboardList, Package, MessageSquareWarning } from "lucide-react";
 
 export const Route = createFileRoute("/app/")({
@@ -8,14 +14,16 @@ export const Route = createFileRoute("/app/")({
 });
 
 function Home() {
-  const { isAdmin, nombre } = useAuth();
+  const { isAdmin, nombre, rol } = useAuth();
 
   const tiles = [
+    ...[
     { to: "/app/illia", title: "Presupuestos", desc: "Reparaciones con repuestos", icon: Wrench, color: "from-primary to-accent" },
     { to: "/app/ordenes", title: "Órdenes de reparación", desc: "Ingreso, taller, entrega y ticket", icon: ClipboardList, color: "from-primary to-accent" },
     { to: "/app/reclamos", title: "Pendientes", desc: "Cambios, reingresos y casos de clientes", icon: MessageSquareWarning, color: "from-accent to-primary" },
     { to: "/app/catalogo", title: "Catalogo de Repuestos", desc: "Proveedores, precios, calidad", icon: Package, color: "from-accent to-primary" },
     { to: "/app/historial", title: "Historial", desc: "Buscar presupuestos", icon: History, color: "from-primary to-primary" },
+    ].filter(t => puedeVer(rol, SECCION[t.to])),
     ...(isAdmin ? [
       { to: "/app/configuracion", title: "Configuracion", desc: "Usuarios, sucursales, precios, mano de obra", icon: Settings, color: "from-primary to-accent" },
     ] : []),

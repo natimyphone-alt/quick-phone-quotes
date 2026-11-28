@@ -8,6 +8,8 @@ export interface AuthState {
   isAdmin: boolean;
   sucursalId: string | null;
   nombre: string | null;
+  /** Rol en la tabla usuarios ("" si no tiene; null mientras carga) */
+  rol: string | null;
   refresh: () => Promise<void>;
 }
 
@@ -17,6 +19,7 @@ export function useAuth(): AuthState {
   const [isAdmin, setIsAdmin] = useState(false);
   const [sucursalId, setSucursalId] = useState<string | null>(null);
   const [nombre, setNombre] = useState<string | null>(null);
+  const [rol, setRol] = useState<string | null>(null);
 
   const loadProfile = async (email: string) => {
     const { data } = await supabase
@@ -28,6 +31,7 @@ export function useAuth(): AuthState {
     setIsAdmin(data?.rol === "administrador");
     setSucursalId(data?.sucursal_id ? String(data.sucursal_id) : null);
     setNombre(data?.nombre ?? null);
+    setRol((data as any)?.rol ? String((data as any).rol) : "");
   };
 
   const refresh = async () => {
@@ -47,11 +51,12 @@ export function useAuth(): AuthState {
         setIsAdmin(false);
         setSucursalId(null);
         setNombre(null);
+        setRol(null);
       }
     });
     refresh();
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  return { user, loading, isAdmin, sucursalId, nombre, refresh };
+  return { user, loading, isAdmin, sucursalId, nombre, rol, refresh };
 }

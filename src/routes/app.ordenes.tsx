@@ -53,6 +53,17 @@ const FUNCIONES: [string, string][] = [
   ["botones", "Botones"],
   ["biometria", "Huella / Face ID"],
 ];
+const TECNICO_ESTADOS: [string, string][] = [
+  ["ingresado", "Ingresado"],
+  ["en_diagnostico", "En diagnóstico"],
+  ["esperando_confirmacion", "Esperando confirmación"],
+  ["esperando_repuesto", "Esperando repuesto"],
+  ["en_reparacion", "En reparación"],
+  ["terminado", "Terminado"],
+  ["sin_solucion", "Sin solución"],
+];
+const tecTexto = (e?: string | null) => TECNICO_ESTADOS.find(([v]) => v === e)?.[1] ?? "";
+const tecTermino = (e?: string | null) => e === "terminado" || e === "sin_solucion";
 const REPUESTO_UI: Record<string, { l: string; c: string }> = {
   a_pedir: { l: "Repuesto a pedir", c: "bg-destructive text-destructive-foreground" },
   pedido: { l: "Repuesto pedido", c: "bg-warning text-warning-foreground" },
@@ -218,7 +229,7 @@ function OrdenesPage() {
 
   if (rol === null) return <p className="text-muted-foreground">Cargando...</p>;
   const gestor = isAdmin || rol === "administrador" || rol === "encargado";
-  if (rol === "tecnico") return <p className="text-muted-foreground py-8 text-center">La pantalla del técnico llega en la próxima etapa.</p>;
+  if (rol === "tecnico") return <PantallaTecnico />;
   if (!gestor && !sucursalId) return <p className="text-destructive py-8 text-center">Este usuario no tiene un local asignado.</p>;
 
   const ses: Ses = gestor
@@ -605,6 +616,11 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
               {o.repuesto_estado && o.estado === "en_taller" && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
               {o.resultado === "sin_solucion" && <Badge className="bg-destructive text-destructive-foreground">Sin solución</Badge>}
               {o.tiene_clave && <KeyRound className="w-4 h-4 text-muted-foreground" />}
+              {o.estado === "en_taller" && o.tecnico_estado && (
+                <Badge className={tecTermino(o.tecnico_estado) ? "bg-success text-success-foreground" : o.tecnico_estado === "esperando_confirmacion" ? "bg-warning text-warning-foreground" : ""} variant={tecTermino(o.tecnico_estado) || o.tecnico_estado === "esperando_confirmacion" ? "default" : "outline"}>
+                  Técnico: {tecTexto(o.tecnico_estado)}{tecTermino(o.tecnico_estado) ? " · revisar" : ""}
+                </Badge>
+              )}
             </div>
             <div className="text-sm"><b>{o.cliente_nombre}</b> · {o.cliente_telefono} · {nombreLocal(locales, o.sucursal_id)}</div>
             <div className="text-sm text-muted-foreground">{o.falla}</div>
@@ -769,6 +785,14 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
             </div>
           )}
 
+          {o.estado === "en_taller" && o.tecnico_estado && (
+            <div className={`rounded-md border-2 p-2 ${tecTermino(o.tecnico_estado) ? "border-success bg-success/10" : o.tecnico_estado === "esperando_confirmacion" ? "border-warning bg-warning/10" : ""}`}>
+              <b>Técnico:</b> {tecTexto(o.tecnico_estado)}{o.tecnico_nombre ? ` (${o.tecnico_nombre})` : ""} · {fecha(o.tecnico_actualizado_at)}
+              {tecTermino(o.tecnico_estado) && <div className="text-sm">Probá el equipo y tocá <b>Terminar</b> para pasarla a Terminadas.</div>}
+              {o.tecnico_estado === "esperando_confirmacion" && !o.confirmada && <div className="text-sm">Avisale el presupuesto al cliente. Si acepta, tocá <b>Cliente confirmó la reparación</b>.</div>}
+            </div>
+          )}
+
           {o.estado === "en_taller" && (
             <div className="space-y-2">
               <F label="Diagnóstico / notas del técnico">
@@ -785,6 +809,13 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
             {o.estado === "en_taller" && (
               <>
                 <Button size="sm" variant="outline" onClick={() => setModo("clave")}><KeyRound className="w-4 h-4 mr-1" />{o.tiene_clave ? "Cambiar PIN / patrón" : "Cargar PIN / patrón"}</Button>
+                {!o.tecnico_estado && (
+                  <Button size="sm" variant="secondary" onClick={async () => {
+                    const { error } = await db.rpc("orden_enviar_tecnico", { p_id: o.id });
+                    if (error) return toast.error(error.message);
+                    toast.success("Enviada al técnico"); leer();
+                  }}>Enviar al técnico</Button>
+                )}
                 {!o.confirmada && <Button size="sm" onClick={() => setModo("confirmar")}>Cliente confirmó la reparación</Button>}
                 <Button size="sm" onClick={() => setModo("terminar")}>Terminar</Button>
               </>
@@ -795,6 +826,9 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
                 <Button size="sm" onClick={() => setModo("entregar")}>Entregar</Button>
                 {ses.gestor && <Button size="sm" variant="ghost" onClick={async () => { if (await actualizar({ estado: "en_taller" }, "Volvió a taller")) onCambio(); }}>Volver a taller</Button>}
               </>
+            )}
+            {o.estado === "entregada" && (
+              <Button size="sm" variant="secondary" onClick={() => window.location.assign(`/app/reclamos?orden=${o.id}`)}>Reingreso</Button>
             )}
             {ses.gestor && o.tiene_clave && !clave && <Button size="sm" variant="ghost" onClick={verClave}>Ver PIN / patrón</Button>}
           </div>
@@ -845,7 +879,13 @@ function Confirmar({ o, onListo, actualizar }: { o: any; onListo: () => void; ac
 }
 
 function Terminar({ o, onListo, actualizar }: { o: any; onListo: () => void; actualizar: Act }) {
-  const [t, setT] = useState({ resultado: "", taller: o.taller || "", trabajo_realizado: o.trabajo_realizado || o.repuesto_desc || "", informe: "", costo_final: o.presupuesto != null ? String(o.presupuesto) : "" });
+  const [t, setT] = useState({
+    resultado: o.tecnico_estado === "terminado" ? "reparada" : o.tecnico_estado === "sin_solucion" ? "sin_solucion" : "",
+    taller: o.taller || o.tecnico_nombre || "",
+    trabajo_realizado: o.trabajo_realizado || o.diagnostico || o.repuesto_desc || "",
+    informe: "",
+    costo_final: o.presupuesto != null ? String(o.presupuesto) : "",
+  });
   const ok = async () => {
     const falta: string[] = [];
     if (!t.resultado) falta.push("si se reparó o no");
@@ -929,6 +969,116 @@ function Entregar({ o, ses, onListo, actualizar }: { o: any; ses: Ses; onListo: 
       <p className="sm:col-span-2 text-sm text-muted-foreground">Pedile el comprobante y que firme el retiro en el ticket.</p>
       <div className="sm:col-span-2"><Button onClick={ok} disabled={g}>{g ? "Guardando..." : "Entregar"}</Button></div>
     </CardContent></Card>
+  );
+}
+
+// ------------------------------------------------------------------
+// Pantalla del técnico
+// ------------------------------------------------------------------
+function PatronVer({ patron }: { patron: string }) {
+  const seq = patron.split("-").map(Number);
+  return (
+    <div className="grid grid-cols-3 gap-1.5 w-24">
+      {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => {
+        const i = seq.indexOf(n);
+        return (
+          <div key={n} className={`w-7 h-7 rounded-full border-2 flex items-center justify-center text-xs font-bold ${i >= 0 ? "bg-primary text-primary-foreground border-primary" : "border-muted-foreground/30"}`}>
+            {i >= 0 ? i + 1 : ""}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PantallaTecnico() {
+  const [ver, setVer] = useState<"activas" | "terminadas">("activas");
+  const [lista, setLista] = useState<any[]>([]);
+  const [cargando, setCargando] = useState(false);
+  const [r, setR] = useState(0);
+  useEffect(() => {
+    setCargando(true);
+    db.rpc("tecnico_mis_ordenes", { p_terminadas: ver === "terminadas" }).then(({ data, error }: any) => {
+      if (error) toast.error(error.message);
+      setLista(data || []);
+      setCargando(false);
+    });
+  }, [ver, r]);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">Taller</h1>
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      <Tabs value={ver} onValueChange={v => setVer(v as any)}>
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="activas">Para hacer</TabsTrigger>
+          <TabsTrigger value="terminadas">Terminadas (las revisa el local)</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {cargando && <p className="text-sm text-muted-foreground">Cargando...</p>}
+      {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
+      {lista.map(o => <OrdenTecnico key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
+    </div>
+  );
+}
+
+function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
+  const [estado, setEstado] = useState<string>(o.tecnico_estado);
+  const [diag, setDiag] = useState<string>(o.diagnostico || "");
+  const [g, setG] = useState(false);
+  const cambio = estado !== o.tecnico_estado || diag !== (o.diagnostico || "");
+  const guardar = async () => {
+    if (tecTermino(estado) && !diag.trim()) return toast.error("Escribí qué se le hizo o por qué no tiene solución");
+    setG(true);
+    const { error } = await db.rpc("tecnico_actualizar", { p_id: o.id, p_estado: estado, p_diagnostico: diag });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Guardado");
+    onCambio();
+  };
+  return (
+    <Card>
+      <CardContent className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xl font-bold">{o.numero}</span>
+          <Badge variant="outline">{o.local}</Badge>
+          <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
+          {o.repuesto_estado && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
+          {o.tipo_ingreso === "diagnostico" && !o.confirmada && <Badge variant="outline">Sin confirmar</Badge>}
+        </div>
+        <div className="text-lg font-semibold">{o.equipo_tipo} {[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 text-sm">
+          <div className="space-y-1">
+            <div><b>Falla:</b> {o.falla}</div>
+            {o.repuesto_desc && <div><b>Trabajo:</b> {o.repuesto_desc}{o.calidad ? ` · ${o.calidad}` : ""}</div>}
+            {o.ingreso && <div><b>Cómo ingresó:</b> {o.ingreso}</div>}
+            {o.accesorios && <div><b>Accesorios:</b> {o.accesorios}</div>}
+            {o.equipo_serie && <div><b>N° serie:</b> {o.equipo_serie}</div>}
+            <div className="text-xs text-muted-foreground">Recibida {fecha(o.tecnico_asignada_at)}</div>
+          </div>
+          <div className="rounded-md border p-2 space-y-1 min-w-36">
+            <div className="text-xs font-semibold flex items-center gap-1"><KeyRound className="w-3 h-3" />Clave</div>
+            {!o.pin && !o.patron && <div className="text-sm text-muted-foreground">Sin cargar</div>}
+            {o.pin && <div className="text-lg font-mono font-bold">{o.pin}</div>}
+            {o.patron && <PatronVer patron={o.patron} />}
+          </div>
+        </div>
+        <F label="Estado">
+          <Select value={estado} onValueChange={setEstado}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>{TECNICO_ESTADOS.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
+          </Select>
+        </F>
+        {estado === "esperando_confirmacion" && (
+          <p className="text-sm rounded-md border border-warning bg-warning/10 p-2">Escribí en el diagnóstico qué hay que hacer y el repuesto, así el local le pasa el presupuesto al cliente.</p>
+        )}
+        <F label={tecTermino(estado) ? "Qué se le hizo / por qué no tiene solución *" : "Diagnóstico"}>
+          <Textarea rows={3} value={diag} onChange={e => setDiag(e.target.value)} />
+        </F>
+        <Button onClick={guardar} disabled={g || !cambio}>{g ? "Guardando..." : "Guardar"}</Button>
+      </CardContent>
+    </Card>
   );
 }
 

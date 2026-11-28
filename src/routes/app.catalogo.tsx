@@ -1,3 +1,4 @@
+import { SoloSi } from "@/components/SoloSi";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -16,7 +17,7 @@ import { Plus, Trash2, ExternalLink, Search, Pencil, Save, X, RefreshCw } from "
 import { syncPatagonia, syncFV, syncTodo, getFVStatus, resetFVSync } from "@/lib/sync.functions";
 
 export const Route = createFileRoute("/app/catalogo")({
-  component: Catalogo,
+  component: () => <SoloSi seccion="catalogo"><Catalogo /></SoloSi>,
 });
 
 interface Repuesto {

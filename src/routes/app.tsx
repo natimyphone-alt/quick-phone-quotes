@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet, useNavigate, Link, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { puedeVer } from "@/lib/permisos";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning } from "lucide-react";
@@ -12,7 +13,7 @@ export const Route = createFileRoute("/app")({
 
 function AppLayout() {
   const navigate = useNavigate();
-  const { user, loading, isAdmin, nombre } = useAuth();
+  const { user, loading, isAdmin, nombre, rol } = useAuth();
   const pathname = useRouterState({ select: s => s.location.pathname });
 
   useEffect(() => {
@@ -30,9 +31,9 @@ function AppLayout() {
 
   const navItems = [
     { to: "/app", label: "Inicio", icon: Home, exact: true },
-    { to: "/app/reclamos", label: "Pendientes", icon: MessageSquareWarning },
-    { to: "/app/catalogo", label: "Catálogo", icon: Package },
-    { to: "/app/historial", label: "Historial", icon: History },
+    ...(puedeVer(rol, "pendientes") ? [{ to: "/app/reclamos", label: "Pendientes", icon: MessageSquareWarning }] : []),
+    ...(puedeVer(rol, "catalogo") ? [{ to: "/app/catalogo", label: "Catálogo", icon: Package }] : []),
+    ...(puedeVer(rol, "historial") ? [{ to: "/app/historial", label: "Historial", icon: History }] : []),
     { to: "/app/ordenes", label: "Órdenes", icon: ClipboardList },
     ...(isAdmin ? [{ to: "/app/configuracion", label: "Config", icon: Settings }] : []),
   ];

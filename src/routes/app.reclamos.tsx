@@ -467,6 +467,18 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
   useEffect(() => {
     cargarLocales().then(setSucursales);
   }, []);
+  // Reingreso desde una orden entregada: /app/reclamos?orden=ID
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("orden");
+    if (!id) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    db.from("ordenes").select("*").eq("id", Number(id)).single().then(({ data, error }: any) => {
+      if (error || !data) return toast.error("No se encontró la orden para el reingreso");
+      setForm(f => ({ ...f, tipo: "reparacion", estado_producto: "", ...datosDeOrden(data, f),
+        sucursal_id: f.sucursal_id || String(data.sucursal_id) }));
+      toast.success(`Reingreso de la orden ${data.numero}: revisá los datos y completá lo que falta`);
+    });
+  }, []);
   useEffect(() => {
     setForm(f => ({ ...f, sucursal_id: f.sucursal_id || sucursalId || "", atendido_por: f.atendido_por || nombre || "" }));
   }, [sucursalId, nombre]);

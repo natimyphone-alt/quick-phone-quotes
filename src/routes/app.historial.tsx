@@ -1,3 +1,4 @@
+import { SoloSi } from "@/components/SoloSi";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -14,7 +15,7 @@ import { toast } from "sonner";
 import { FileDown, MessageCircle, Search } from "lucide-react";
 
 export const Route = createFileRoute("/app/historial")({
-  component: Historial,
+  component: () => <SoloSi seccion="historial"><Historial /></SoloSi>,
 });
 
 const ESTADOS = ["pendiente", "aprobado", "rechazado", "entregado"] as const;
