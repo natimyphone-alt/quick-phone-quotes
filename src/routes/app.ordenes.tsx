@@ -186,7 +186,7 @@ function htmlTicket(o: any, local: string, imprimir = true) {
   <div class="sep"></div>
   <div class="t" style="text-align:center">Condiciones del servicio técnico</div>
   ${NOTA_LEGAL.map(p => `<p class="legal">${esc(p)}</p>`).join("")}
-  <div class="c" style="font-size:9px"><b>WhatsApp: 2996 724624</b><br><b>myphoneav.argentina@gmail.com</b></div>
+  <div class="c" style="font-size:9px"><b>WhatsApp: 2996 724624</b><br><b>myphoneservicetecnico@gmail.com</b></div>
 
   <div class="sep"></div>
   <div class="t">Retiro del equipo</div>

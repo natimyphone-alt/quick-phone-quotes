@@ -194,10 +194,11 @@ function ReclamosPage() {
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className={`grid w-full ${puedeGestionar ? "grid-cols-4" : "grid-cols-3"}`}>
+          <TabsList className={`grid w-full h-auto ${loginAdmin ? "grid-cols-5" : puedeGestionar ? "grid-cols-4" : "grid-cols-3"}`}>
             <TabsTrigger value="nuevo">Nuevo caso</TabsTrigger>
             <TabsTrigger value="casos">Casos</TabsTrigger>
             <TabsTrigger value="nc">Notas de crédito</TabsTrigger>
+            {loginAdmin && <TabsTrigger value="mails">Mails de clientes</TabsTrigger>}
             {puedeGestionar && <TabsTrigger value="resumen">Resumen</TabsTrigger>}
           </TabsList>
 
@@ -210,6 +211,11 @@ function ReclamosPage() {
           <TabsContent value="nc">
             <NotasCredito puedeGestionar={puedeGestionar} recarga={recarga} />
           </TabsContent>
+          {loginAdmin && (
+            <TabsContent value="mails">
+              <MailsClientes />
+            </TabsContent>
+          )}
           {puedeGestionar && (
             <TabsContent value="resumen">
               <Resumen esAdmin={loginAdmin} />
@@ -1767,6 +1773,83 @@ function NotasCredito({ puedeGestionar, recarga }: { puedeGestionar: boolean; re
       ))}
 
       {cargar && <CargarNC onClose={() => setCargar(false)} onCargada={() => { setCargar(false); setFiltro("todas"); setR(x => x + 1); }} />}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------
+// Mails de clientes (solo administradores)
+// ------------------------------------------------------------------
+const CASILLA = "myphoneservicetecnico@gmail.com";
+
+function MailsClientes() {
+  const [filtro, setFiltro] = useState("nuevo");
+  const [lista, setLista] = useState<any[]>([]);
+  const [abierto, setAbierto] = useState<number | null>(null);
+  const [notas, setNotas] = useState<Record<number, string>>({});
+  const [r, setR] = useState(0);
+  useEffect(() => {
+    let q = db.from("mails_clientes").select("*").order("recibido_at", { ascending: false }).limit(200);
+    if (filtro !== "todos") q = q.eq("estado", filtro);
+    q.then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [filtro, r]);
+  const cambiar = async (m: any, estado: string) => {
+    if (estado === "respondido" && !(notas[m.id] || "").trim()) return toast.error("Escribí qué se le respondió");
+    const { error } = await db.rpc("mails_actualizar", { p_id: m.id, p_estado: estado, p_nota: notas[m.id] || "" });
+    if (error) return toast.error(error.message);
+    toast.success(estado === "respondido" ? "Marcado como respondido" : estado === "archivado" ? "Archivado" : "Volvió a Nuevos");
+    setR(x => x + 1);
+  };
+  const responder = (m: any) => {
+    const asunto = m.asunto?.toLowerCase().startsWith("re:") ? m.asunto : `Re: ${m.asunto || ""}`;
+    window.open(`https://mail.google.com/mail/?authuser=${encodeURIComponent(CASILLA)}&view=cm&fs=1&to=${encodeURIComponent(m.remitente_email || "")}&su=${encodeURIComponent(asunto)}`,
+      "_blank", "noopener,noreferrer");
+  };
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {[["nuevo", "Nuevos"], ["respondido", "Respondidos"], ["archivado", "Archivados"], ["todos", "Todos"]].map(([v, l]) => (
+          <Button key={v} size="sm" variant={filtro === v ? "default" : "outline"} onClick={() => setFiltro(v)}>{l}</Button>
+        ))}
+        <Button size="icon" variant="outline" className="ml-auto" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Llegan solos desde {CASILLA} (bandeja Principal), cada 5 minutos. Se responde desde Gmail.</p>
+      {lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay mails acá.</p>}
+      {lista.map(m => (
+        <Card key={m.id}>
+          <CardContent className="p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">{m.remitente || m.remitente_email}</span>
+              <span className="text-xs text-muted-foreground">{m.remitente_email} · {fecha(m.recibido_at)}</span>
+              {m.estado === "nuevo" && <Badge className="bg-warning text-warning-foreground">Nuevo</Badge>}
+              {m.estado === "respondido" && <Badge className="bg-success text-success-foreground">Respondido</Badge>}
+              {m.estado === "archivado" && <Badge variant="outline">Archivado</Badge>}
+              {m.tiene_adjuntos && <Badge variant="outline">Tiene adjuntos: ver en Gmail</Badge>}
+            </div>
+            <div className="font-medium">{m.asunto || "(sin asunto)"}</div>
+            <div className={`text-sm whitespace-pre-wrap ${abierto === m.id ? "" : "line-clamp-3"}`}>{m.cuerpo}</div>
+            {(m.cuerpo || "").length > 200 && (
+              <button className="text-xs underline" onClick={() => setAbierto(abierto === m.id ? null : m.id)}>{abierto === m.id ? "Ver menos" : "Ver todo"}</button>
+            )}
+            {m.estado !== "nuevo" && (
+              <div className="text-xs text-muted-foreground">{m.nota ? `${m.nota} · ` : ""}{m.atendido_por} · {fecha(m.atendido_at)}</div>
+            )}
+            {m.estado === "nuevo" ? (
+              <div className="space-y-2">
+                <Input placeholder="Qué se le respondió (para marcarlo como respondido)" value={notas[m.id] || ""}
+                  onChange={e => setNotas(n => ({ ...n, [m.id]: e.target.value }))} />
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => responder(m)}><Send className="w-4 h-4 mr-1" />Responder en Gmail</Button>
+                  <Button size="sm" onClick={() => cambiar(m, "respondido")}>Marcar respondido</Button>
+                  <Button size="sm" variant="ghost" onClick={() => cambiar(m, "archivado")}>Archivar</Button>
+                </div>
+              </div>
+            ) : (
+              <Button size="sm" variant="ghost" onClick={() => cambiar(m, "nuevo")}>Volver a Nuevos</Button>
+            )}
+          </CardContent>
+        </Card>
+      ))}
     </div>
   );
 }
