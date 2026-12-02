@@ -77,7 +77,7 @@ const ESTADOS: Record<string, string> = {
   en_revision: "En revisión",
   esperando_taller: "Esperando taller",
   esperando_cliente: "Esperando cliente",
-  con_vanesa: "Con Vanesa",
+  con_vanesa: "Espera resolución",
   resuelto: "Resuelto",
 };
 
@@ -289,7 +289,7 @@ function textoResumen(c: any, eventos: any[]) {
   l.push("*Qué pasó:*");
   eventos.forEach(e => {
     const cuando = new Date(e.created_at).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-    // "Estado: nuevo → con_vanesa" → "Estado: Nuevo → Con Vanesa"
+    // "Estado: nuevo → con_vanesa" → "Estado: Nuevo → Espera resolución"
     const texto = e.tipo === "comentario"
       ? `"${e.texto}"`
       : String(e.texto).replace(/\b(nuevo|en_revision|esperando_taller|esperando_cliente|con_vanesa|resuelto|verde|amarillo|rojo)\b/g,
@@ -963,7 +963,7 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
         )}
         {caso.color === "amarillo" && (
           <div className="space-y-2">
-            <p className="text-lg font-semibold">Lo decide el encargado de turno.</p>
+            <p className="text-lg font-semibold">Espera resolución.</p>
             <p className="text-sm">Motivo: {caso.motivo_color}. No prometas nada. Decile al cliente:</p>
             {caso.es_original_marca && esProducto(caso) && (
               <p className="text-sm">Los originales salen probados del local: en principio no tienen cambio. Lo confirma el encargado.</p>
@@ -979,7 +979,7 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
         )}
         {caso.color === "rojo" && (
           <div className="space-y-2">
-            <p className="text-lg font-semibold">Lo decide Vanesa.</p>
+            <p className="text-lg font-semibold">Espera resolución.</p>
             <p className="text-sm">Motivo: {caso.motivo_color}. No expliques, no discutas y no mandes otros mensajes. Decile solamente:</p>
             <p className="text-base font-medium bg-background rounded-md p-3">"{FRASE_FIJA}"</p>
           </div>
@@ -1552,7 +1552,7 @@ function BuscarNC({ sucursalId, elegida, onElegir }: { sucursalId: string; elegi
   if (elegida) {
     const otroLocal = sucursalId && String(elegida.sucursal_id) !== String(sucursalId);
     const aviso = elegida.estado === "usada" ? `Ya se usó el ${fecha(elegida.usada_at)}: va a salir amarillo.`
-      : otroLocal ? `Es de otro local (${elegida.sucursal_nombre}): va a salir amarillo y lo decide el encargado.`
+      : otroLocal ? `Es de otro local (${elegida.sucursal_nombre}): va a salir amarillo y espera resolución.`
       : "Está disponible y es de este local: va a salir verde.";
     const ok = elegida.estado === "autorizada" && !otroLocal;
     return (
