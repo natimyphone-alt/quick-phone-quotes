@@ -149,15 +149,16 @@ function htmlTicket(o: any, local: string, imprimir = true) {
 <style>
   @page { size: 58mm auto; margin: 0; }
   * { box-sizing: border-box; }
-  body { width: 48mm; margin: 2mm auto; font-family: Arial, Helvetica, sans-serif; font-size: 11px; line-height: 1.25; color: #000; }
+  body { width: 48mm; margin: 2mm auto; font-family: Arial, Helvetica, sans-serif; font-size: 11px; font-weight: 600; line-height: 1.25; color: #000; }
   h1 { font-size: 20px; text-align: center; margin: 0; }
   .c { text-align: center; }
   .n { font-size: 17px; font-weight: bold; text-align: center; margin: 3px 0; }
   .t { font-weight: bold; text-transform: uppercase; font-size: 10px; margin-top: 5px; border-bottom: 1px solid #000; }
   .f { margin: 1px 0; word-wrap: break-word; }
   .sep { border-top: 1px dashed #000; margin: 6px 0; }
-  .firma { margin-top: 26px; border-top: 1px solid #000; text-align: center; font-size: 9px; }
-  .legal { font-size: 8.5px; text-align: justify; margin: 3px 0; }
+  .firma { margin-top: 26px; border-top: 1px solid #000; text-align: center; font-size: 9.5px; }
+  /* Condiciones: en mayúscula, negrita y sin justificar, para que la ticketera las imprima nítidas */
+  .legal { font-size: 9px; font-weight: 700; text-transform: uppercase; text-align: left; line-height: 1.3; margin: 4px 0; letter-spacing: 0.1px; }
 </style></head><body>
   <h1>MyPhone</h1>
   <div class="c">Local ${esc(local)}</div>
