@@ -452,6 +452,19 @@ const estadoIngresoTexto = (c: any) => {
 const CAMPOS_REP = ["rep_fecha_ingreso", "rep_taller", "rep_trabajo", "rep_calidad", "rep_remito", "rep_presupuesto", "rep_sena", "rep_saldo", "rep_estado_hoy", "rep_estado_checklist"] as const;
 const CAMPOS_PROD = ["prod_fallado", "prod_falla", "prod_completo", "prod_packaging_ok", "prod_marcas_uso", "prod_marcas_desc", "prod_liquidacion", "prod_probado_venta"] as const;
 
+// Cartel del horario de respuesta
+function CartelHorario() {
+  return (
+    <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm flex gap-2">
+      <Clock className="w-4 h-4 mt-0.5 shrink-0" />
+      <div>
+        <b>Horario de respuesta: días hábiles de 9 a 17 hs.</b> Los casos amarillos y rojos que entren en ese horario se
+        responden en el día. Los que entren fuera de ese horario se responden el siguiente día hábil.
+      </div>
+    </div>
+  );
+}
+
 function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal: boolean; onCreado: () => void; irACasos: () => void }) {
   const { user } = useAuth();
   const sesion = useSesion();
@@ -622,7 +635,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader><CardTitle>Ficha del caso</CardTitle></CardHeader>
+        <CardHeader className="space-y-3"><CartelHorario /><CardTitle>Ficha del caso</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {puedeElegirLocal && (
             <F label="Local *">
@@ -969,6 +982,13 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
             <p className="text-lg font-semibold">Lo decide Vanesa.</p>
             <p className="text-sm">Motivo: {caso.motivo_color}. No expliques, no discutas y no mandes otros mensajes. Decile solamente:</p>
             <p className="text-base font-medium bg-background rounded-md p-3">"{FRASE_FIJA}"</p>
+          </div>
+        )}
+
+        {caso.color !== "verde" && (
+          <div className="space-y-2">
+            <CartelHorario />
+            {caso.vence_at && <p className="text-sm"><b>Plazo para resolverlo:</b> {fecha(caso.vence_at)}</p>}
           </div>
         )}
 
