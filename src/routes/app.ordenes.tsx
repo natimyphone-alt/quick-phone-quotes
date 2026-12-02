@@ -255,7 +255,7 @@ function OrdenesPage() {
         )}
       </div>
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="grid w-full grid-cols-5 h-auto">
+        <TabsList className="grid w-full h-auto gap-1 grid-cols-3 sm:grid-cols-5">
           <TabsTrigger value="nueva">Nueva</TabsTrigger>
           <TabsTrigger value="en_taller">En taller</TabsTrigger>
           <TabsTrigger value="terminada">Terminadas</TabsTrigger>
@@ -1055,7 +1055,7 @@ function PantallaTecnico() {
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
-        <TabsList className="grid w-full grid-cols-3 h-auto">
+        <TabsList className="grid w-full h-auto gap-1 grid-cols-1 sm:grid-cols-3">
           <TabsTrigger value="ingresado">Ingresado ({cuenta("ingresado")})</TabsTrigger>
           <TabsTrigger value="repuesto">Esperando repuesto ({cuenta("repuesto")})</TabsTrigger>
           <TabsTrigger value="terminado">Terminado ({cuenta("terminado")})</TabsTrigger>

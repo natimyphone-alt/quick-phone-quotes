@@ -194,7 +194,7 @@ function ReclamosPage() {
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className={`grid w-full h-auto ${loginAdmin ? "grid-cols-5" : puedeGestionar ? "grid-cols-4" : "grid-cols-3"}`}>
+          <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${loginAdmin ? "sm:grid-cols-5" : puedeGestionar ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
             <TabsTrigger value="nuevo">Nuevo caso</TabsTrigger>
             <TabsTrigger value="casos">Casos</TabsTrigger>
             <TabsTrigger value="nc">Notas de crédito</TabsTrigger>
