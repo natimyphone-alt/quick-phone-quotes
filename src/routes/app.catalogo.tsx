@@ -1,7 +1,6 @@
 import { SoloSi } from "@/components/SoloSi";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +13,6 @@ import { PROVEEDORES, calcularPrecioFinal, RECARGO_FV } from "@/lib/proveedores"
 import { formatARS } from "@/lib/calculos";
 import { toast } from "sonner";
 import { Plus, Trash2, ExternalLink, Search, Pencil, Save, X, RefreshCw } from "lucide-react";
-import { syncPatagonia, syncFV, syncTodo, getFVStatus, resetFVSync } from "@/lib/sync.functions";
 
 export const Route = createFileRoute("/app/catalogo")({
   component: () => <SoloSi seccion="catalogo"><Catalogo /></SoloSi>,
@@ -54,11 +52,25 @@ function Catalogo() {
   const [editId, setEditId] = useState<string | null>(null);
   const [edit, setEdit] = useState<any>(VACIO);
 
-  const syncPatagoniaFn = useServerFn(syncPatagonia);
-  const syncFVFn = useServerFn(syncFV);
-  const syncTodoFn = useServerFn(syncTodo);
-  const getFVStatusFn = useServerFn(getFVStatus);
-  const resetFVSyncFn = useServerFn(resetFVSync);
+  // El Hub ahora es una página estática (Hostinger): la sincronización con los
+  // proveedores se corre desde la compu con los scripts de la carpeta scripts/
+  const syncPatagoniaFn = async (): Promise<any> => ({ ok: false, message: "Patagonia Cell se sincroniza desde la compu: node scripts/sync-patagonia.mjs" });
+  const syncFVFn = async (_: any): Promise<any> => ({ ok: false, imported: 0, updated: 0, errors: 0, message: "FV Mayorista se sincroniza desde la compu: node scripts/sync-fv.mjs" });
+  const syncTodoFn = async (): Promise<any[]> => [
+    { ok: false, message: "FV Mayorista: node scripts/sync-fv.mjs" },
+    { ok: false, message: "Patagonia Cell: node scripts/sync-patagonia.mjs" },
+  ];
+  const resetFVSyncFn = async () => ({ ok: true });
+  const getFVStatusFn = async (): Promise<any> => {
+    const [{ data: cfg }, { count }] = await Promise.all([
+      (supabase as any).from("proveedores_config").select("estado, ultima_sincronizacion, notas").eq("nombre", "FV Mayorista").maybeSingle(),
+      supabase.from("catalogo_repuestos").select("*", { count: "exact", head: true }).eq("proveedor", "FV Mayorista"),
+    ]);
+    return {
+      estado: cfg?.estado ?? "no_configurado", ultima_sincronizacion: cfg?.ultima_sincronizacion ?? null,
+      cargados: count ?? 0, last_offset: 0, total_discovered: 25, last_error: null, last_batch_at: null, logs: [],
+    };
+  };
 
   const [fvStatus, setFvStatus] = useState<any>(null);
   const [showLogs, setShowLogs] = useState(false);

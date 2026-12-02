@@ -1,13 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
+import { DescargarRespaldo } from "@/components/DescargarRespaldo";
 import { puedeVer, type Seccion } from "@/lib/permisos";
 
 const SECCION: Record<string, Seccion> = {
   "/app/illia": "presupuestos", "/app/ordenes": "ordenes", "/app/reclamos": "pendientes",
-  "/app/catalogo": "catalogo", "/app/historial": "historial",
+  "/app/catalogo": "catalogo", "/app/historial": "historial", "/app/insumos": "insumos",
 };
-import { Wrench, History, Settings, ClipboardList, Package, MessageSquareWarning } from "lucide-react";
+import { Wrench, History, Settings, ClipboardList, Package, MessageSquareWarning, ShoppingBasket } from "lucide-react";
 
 export const Route = createFileRoute("/app/")({
   component: Home,
@@ -21,6 +22,7 @@ function Home() {
     { to: "/app/illia", title: "Presupuestos", desc: "Reparaciones con repuestos", icon: Wrench, color: "from-primary to-accent" },
     { to: "/app/ordenes", title: "Órdenes de reparación", desc: "Ingreso, taller, entrega y ticket", icon: ClipboardList, color: "from-primary to-accent" },
     { to: "/app/reclamos", title: "Pendientes", desc: "Cambios, reingresos y casos de clientes", icon: MessageSquareWarning, color: "from-accent to-primary" },
+    { to: "/app/insumos", title: "Pedido de insumos", desc: "Limpieza y librería", icon: ShoppingBasket, color: "from-accent to-primary" },
     { to: "/app/catalogo", title: "Catalogo de Repuestos", desc: "Proveedores, precios, calidad", icon: Package, color: "from-accent to-primary" },
     { to: "/app/historial", title: "Historial", desc: "Buscar presupuestos", icon: History, color: "from-primary to-primary" },
     ].filter(t => puedeVer(rol, SECCION[t.to])),
@@ -53,6 +55,7 @@ function Home() {
           );
         })}
       </div>
+      {rol === "administrador" && <DescargarRespaldo />}
     </div>
   );
 }

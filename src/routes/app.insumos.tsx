@@ -1,0 +1,153 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/use-auth";
+import { SoloSi } from "@/components/SoloSi";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "sonner";
+import { CheckCircle2, RefreshCw, Send } from "lucide-react";
+
+export const Route = createFileRoute("/app/insumos")({
+  component: () => <SoloSi seccion="insumos"><InsumosPage /></SoloSi>,
+});
+
+const db = supabase as any;
+
+const LIMPIEZA = [
+  "Lavandina", "Líquido de pisos", "Bolsas de basura", "Insecticida", "Bobina de papel", "Perfume",
+  "Mopa", "Franela", "Rejilla", "Jabón de mano", "Alcohol en gel", "Alcohol líquido",
+];
+const LIBRERIA = [
+  "Marcador permanente rojo", "Marcador permanente verde", "Marcador permanente negro", "Marcador permanente azul",
+  "Lapicera", "Cinta de papel", "Cinta de embalar", "Hojas A4", "Tóner Samsung 2020", "Tóner HP", "Rollos de posnet",
+];
+// Número de gancho de abrochadora de cada local
+function ganchoDe(local: string) {
+  const n = local.toLowerCase();
+  if (n.includes("roca")) return 64;
+  if (n.includes("perito") || n.includes("moreno")) return 50;
+  if (n.includes("paseo") || n.includes("shopping")) return 64;
+  if (n.includes("avenida") || n.includes("argentina")) return 24;
+  return null;
+}
+
+type Local = { id: string; nombre: string };
+const fecha = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", hour12: false }) : "—");
+
+function InsumosPage() {
+  const { user, rol, sucursalId, nombre } = useAuth();
+  const [locales, setLocales] = useState<Local[]>([]);
+  const [local, setLocal] = useState("");
+  const [tildados, setTildados] = useState<Record<string, boolean>>({});
+  const [otros, setOtros] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [lista, setLista] = useState<any[]>([]);
+  const [r, setR] = useState(0);
+  const admin = rol === "administrador";
+  const gestor = admin || rol === "encargado";
+
+  useEffect(() => {
+    db.rpc("reclamos_sucursales").then(({ data }: any) =>
+      setLocales((data || []).map((x: any) => ({ id: String(x.id), nombre: x.nombre }))));
+  }, []);
+  useEffect(() => { if (!gestor && sucursalId) setLocal(String(sucursalId)); }, [gestor, sucursalId]);
+  useEffect(() => {
+    db.from("pedidos_insumos").select("*").order("created_at", { ascending: false }).limit(60)
+      .then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [r]);
+
+  const nombreLocal = (id: any) => locales.find(l => l.id === String(id))?.nombre || "-";
+  const gancho = local ? ganchoDe(nombreLocal(local)) : null;
+  const itemGancho = `Ganchos de abrochadora${gancho ? ` N° ${gancho}` : ""}`;
+  const items = [...LIMPIEZA, ...LIBRERIA, itemGancho].filter(i => tildados[i]);
+
+  const enviar = async () => {
+    if (!local) return toast.error("Elegí el local");
+    if (items.length === 0 && !otros.trim()) return toast.error("Tildá al menos un insumo o escribí en Otros");
+    setEnviando(true);
+    const { error } = await db.from("pedidos_insumos").insert({
+      sucursal_id: Number(local), items, otros: otros.trim() || null,
+      pedido_por: (typeof localStorage !== "undefined" && localStorage.getItem("pendientes_vendedor")) || nombre || user?.email,
+    });
+    setEnviando(false);
+    if (error) return toast.error(error.message);
+    toast.success("Pedido enviado");
+    setTildados({}); setOtros(""); setR(x => x + 1);
+  };
+  const marcarPedido = async (id: number) => {
+    const { error } = await db.rpc("insumos_marcar_pedido", { p_id: id });
+    if (error) return toast.error(error.message);
+    toast.success("Marcado como insumos pedidos");
+    setR(x => x + 1);
+  };
+
+  const Lista = ({ titulo, items }: { titulo: string; items: string[] }) => (
+    <div className="space-y-2">
+      <h3 className="font-semibold">{titulo}</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {items.map(i => (
+          <label key={i} className="flex items-center gap-2 text-sm rounded-md border p-2 cursor-pointer">
+            <Checkbox checked={!!tildados[i]} onCheckedChange={v => setTildados(t => ({ ...t, [i]: !!v }))} />{i}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-2xl font-bold">Pedido de insumos</h1>
+      <Card>
+        <CardHeader><CardTitle>Tildá lo que falta</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          {gestor && (
+            <div className="space-y-1 max-w-xs">
+              <Label>Local</Label>
+              <Select value={local} onValueChange={setLocal}>
+                <SelectTrigger><SelectValue placeholder="Elegí el local" /></SelectTrigger>
+                <SelectContent>{locales.map(l => <SelectItem key={l.id} value={l.id}>{l.nombre}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          )}
+          <Lista titulo="Limpieza" items={LIMPIEZA} />
+          <Lista titulo="Librería" items={[...LIBRERIA, itemGancho]} />
+          <div className="space-y-1">
+            <Label>Otros insumos</Label>
+            <Textarea rows={2} placeholder="Escribí lo que no está en la lista" value={otros} onChange={e => setOtros(e.target.value)} />
+          </div>
+          <Button onClick={enviar} disabled={enviando} className="w-full h-11"><Send className="w-4 h-4 mr-1" />{enviando ? "Enviando..." : `Enviar pedido${items.length ? ` (${items.length})` : ""}`}</Button>
+        </CardContent>
+      </Card>
+
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">Pedidos</h2>
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      {lista.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay pedidos.</p>}
+      {lista.map(p => (
+        <Card key={p.id}>
+          <CardContent className="p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">{nombreLocal(p.sucursal_id)}</span>
+              {p.estado === "pedido"
+                ? <Badge className="bg-success text-success-foreground">Insumos pedidos</Badge>
+                : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
+              <span className="text-xs text-muted-foreground">{fecha(p.created_at)}{p.pedido_por ? ` · ${p.pedido_por}` : ""}</span>
+            </div>
+            <div className="text-sm">{(p.items || []).join(" · ")}</div>
+            {p.otros && <div className="text-sm"><b>Otros:</b> {p.otros}</div>}
+            {p.estado === "pedido" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Pedidos por {p.marcado_por} · {fecha(p.marcado_at)}</div>}
+            {admin && p.estado === "pendiente" && <Button size="sm" onClick={() => marcarPedido(p.id)}>Marcar insumos pedidos</Button>}
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}

@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
 import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
 
@@ -39,9 +40,13 @@ const CHECK_INGRESO: [string, string][] = [
   ["humedad", "Signos de humedad"],
   ["bateria_hinchada", "Batería hinchada"],
   ["sin_bandeja", "Sin bandeja SIM"],
-  ["deja_chip", "Deja el chip"],
-  ["deja_sd", "Deja tarjeta SD"],
+  ["sin_chip", "Sin chip"],
+  ["sin_sd", "Sin tarjeta SD"],
+  ["faltan_botones", "Le faltan teclas o botones"],
+  ["otro_taller", "Viene de otro taller"],
 ];
+// Opciones de órdenes cargadas antes del cambio (solo para mostrarlas)
+const CHECK_VIEJOS: [string, string][] = [["deja_chip", "Deja el chip"], ["deja_sd", "Deja tarjeta SD"]];
 const FUNCIONES: [string, string][] = [
   ["enciende", "Enciende"],
   ["pantalla", "Pantalla y táctil"],
@@ -55,25 +60,38 @@ const FUNCIONES: [string, string][] = [
 ];
 const TECNICO_ESTADOS: [string, string][] = [
   ["ingresado", "Ingresado"],
+  ["terminado", "Terminado"],
+  ["sin_solucion", "Sin solución"],
+  // estados de antes (solo para mostrar)
   ["en_diagnostico", "En diagnóstico"],
   ["esperando_confirmacion", "Esperando confirmación"],
   ["esperando_repuesto", "Esperando repuesto"],
   ["en_reparacion", "En reparación"],
-  ["terminado", "Terminado"],
-  ["sin_solucion", "Sin solución"],
 ];
 const tecTexto = (e?: string | null) => TECNICO_ESTADOS.find(([v]) => v === e)?.[1] ?? "";
 const tecTermino = (e?: string | null) => e === "terminado" || e === "sin_solucion";
 const REPUESTO_UI: Record<string, { l: string; c: string }> = {
   a_pedir: { l: "Repuesto a pedir", c: "bg-destructive text-destructive-foreground" },
   pedido: { l: "Repuesto pedido", c: "bg-warning text-warning-foreground" },
-  llego: { l: "Repuesto llegó", c: "bg-success text-success-foreground" },
+  en_camino: { l: "Repuesto en camino al taller", c: "bg-warning text-warning-foreground" },
+  llego: { l: "Repuesto llegó al taller", c: "bg-success text-success-foreground" },
 };
+const PASOS_REPUESTO: [string, string, string][] = [
+  ["a_pedir", "A pedir", "confirmada_at"],
+  ["pedido", "Pedido", "repuesto_pedido_at"],
+  ["en_camino", "En camino al taller", "repuesto_en_camino_at"],
+  ["llego", "Llegó al taller", "repuesto_llego_at"],
+];
+// El repuesto todavía no llegó al taller
+const esperaRepuesto = (o: any) => o.confirmada && ["a_pedir", "pedido", "en_camino"].includes(o.repuesto_estado);
 const NOTA_LEGAL = [
-  "Si el equipo no fuera retirado dentro de los 30 días de la fecha de recepción del mismo, será considerado abandonado en los términos de los Art. 2525 y art. 2526 de CC, quedando facultados a darle el destino que consideremos pertinente.",
-  "El comprobante de recepción es al portador y contra su presentación se entregará el equipo.",
-  "EL PRESUPUESTO QUEDA SUJETO A LA VARIACIÓN DEL DÓLAR. SI SOLO ABONA UNA SEÑA, EL SALDO RESTANTE QUEDARÁ SUJETO AL AUMENTO DEL VALOR DEL REPUESTO.",
-  "#MyPhone no se responsabiliza por la pérdida de soft o datos personales en el equipo, como así tampoco de la pérdida de CHIP Y MICRO SD, se recomienda retirarlos y hacer backup.",
+  "El equipo se recibe en las condiciones detalladas en el presente comprobante.",
+  "El presupuesto estará sujeto a la variación del dólar durante el plazo y bajo las condiciones informadas. En caso de abonar una seña, el saldo pendiente podrá ajustarse por la variación del costo del repuesto, previa comunicación y aceptación del cliente.",
+  "MyPhone no responde por fallas preexistentes ni daños ajenos al servicio realizado. Se recomienda realizar una copia de seguridad y retirar las tarjetas SIM y Micro SD.",
+  "El equipo deberá retirarse dentro de los 30 días corridos desde la notificación de su disponibilidad. Vencido dicho plazo, MyPhone podrá intimar su retiro, reclamar los gastos de guarda previamente acordados y ejercer las acciones legales correspondientes.",
+  "Ante la falta de pago, podrá ejercerse el derecho de retención conforme al art. 2587 del Código Civil y Comercial de la Nación, cuando se cumplan los requisitos legales.",
+  "Para retirar el equipo deberá presentarse el comprobante y acreditar identidad o autorización del titular.",
+  "La firma del presente implica la aceptación de las condiciones.",
 ];
 
 // ------------------------------------------------------------------
@@ -88,7 +106,7 @@ const aNumero = (t: string) => {
 };
 const limpiar = (t: string) => t.replace(/[,()%*]/g, " ").trim();
 const equipoDe = (o: any) => [o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ");
-const checklistTexto = (c: any) => CHECK_INGRESO.filter(([k]) => c?.[k]).map(([, l]) => l).join(", ");
+const checklistTexto = (c: any) => [...CHECK_INGRESO, ...CHECK_VIEJOS].filter(([k]) => c?.[k]).map(([, l]) => l).join(", ");
 const telWhatsApp = (tel?: string | null) => {
   let t = (tel || "").replace(/\D/g, "");
   if (t.startsWith("0")) t = t.slice(1);
@@ -96,28 +114,11 @@ const telWhatsApp = (tel?: string | null) => {
   return t;
 };
 
-async function comprimirImagen(file: File): Promise<Blob> {
-  if (!file.type.startsWith("image/")) return file;
-  try {
-    const bmp = await createImageBitmap(file);
-    const escala = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bmp.width * escala);
-    canvas.height = Math.round(bmp.height * escala);
-    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>(res => canvas.toBlob(b => res(b || file), "image/jpeg", 0.8));
-  } catch {
-    return file;
-  }
-}
 async function subirFotos(files: File[], carpeta: string) {
   const rutas: string[] = [];
   for (let i = 0; i < files.length; i++) {
     const blob = await comprimirImagen(files[i]);
-    const ruta = `ordenes/${carpeta}/${Date.now()}-${i}.jpg`;
-    const { error } = await supabase.storage.from("reclamos").upload(ruta, blob, { contentType: "image/jpeg" });
-    if (error) throw new Error(`No se pudo subir la foto ${i + 1}: ${error.message}`);
-    rutas.push(ruta);
+    rutas.push(await subirFoto(blob, `ordenes/${carpeta}/${Date.now()}-${i}.jpg`));
   }
   return rutas;
 }
@@ -182,6 +183,7 @@ function htmlTicket(o: any, local: string, imprimir = true) {
   <div class="firma">Firma del cliente (acepta las condiciones)</div>
 
   <div class="sep"></div>
+  <div class="t" style="text-align:center">Condiciones del servicio técnico</div>
   ${NOTA_LEGAL.map(p => `<p class="legal">${esc(p)}</p>`).join("")}
   <div class="c" style="font-size:9px"><b>WhatsApp: 2996 724624</b><br><b>myphoneav.argentina@gmail.com</b></div>
 
@@ -252,18 +254,18 @@ function OrdenesPage() {
         )}
       </div>
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className={`grid w-full ${gestor ? "grid-cols-5" : "grid-cols-4"} h-auto`}>
+        <TabsList className="grid w-full grid-cols-5 h-auto">
           <TabsTrigger value="nueva">Nueva</TabsTrigger>
           <TabsTrigger value="en_taller">En taller</TabsTrigger>
           <TabsTrigger value="terminada">Terminadas</TabsTrigger>
           <TabsTrigger value="entregada">Entregadas</TabsTrigger>
-          {gestor && <TabsTrigger value="repuestos">Repuestos</TabsTrigger>}
+          <TabsTrigger value="repuestos">Repuestos</TabsTrigger>
         </TabsList>
         <TabsContent value="nueva"><NuevaOrden ses={ses} onCreada={recargar} /></TabsContent>
         {(["en_taller", "terminada", "entregada"] as const).map(e => (
           <TabsContent key={e} value={e}><ListaOrdenes ses={ses} estado={e} recarga={recarga} onCambio={recargar} /></TabsContent>
         ))}
-        {gestor && <TabsContent value="repuestos"><Repuestos ses={ses} recarga={recarga} onCambio={recargar} /></TabsContent>}
+        <TabsContent value="repuestos"><Repuestos ses={ses} recarga={recarga} onCambio={recargar} /></TabsContent>
       </Tabs>
     </div>
   );
@@ -616,6 +618,9 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
               {o.repuesto_estado && o.estado === "en_taller" && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
               {o.resultado === "sin_solucion" && <Badge className="bg-destructive text-destructive-foreground">Sin solución</Badge>}
               {o.tiene_clave && <KeyRound className="w-4 h-4 text-muted-foreground" />}
+              {o.estado === "en_taller" && o.tipo_ingreso === "diagnostico" && !o.confirmada && o.diagnostico_at && !tecTermino(o.tecnico_estado) && (
+                <Badge className="bg-warning text-warning-foreground">Diagnóstico listo</Badge>
+              )}
               {o.estado === "en_taller" && o.tecnico_estado && (
                 <Badge className={tecTermino(o.tecnico_estado) ? "bg-success text-success-foreground" : o.tecnico_estado === "esperando_confirmacion" ? "bg-warning text-warning-foreground" : ""} variant={tecTermino(o.tecnico_estado) || o.tecnico_estado === "esperando_confirmacion" ? "default" : "outline"}>
                   Técnico: {tecTexto(o.tecnico_estado)}{tecTermino(o.tecnico_estado) ? " · revisar" : ""}
@@ -638,27 +643,51 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
   );
 }
 
+// Recorrido del repuesto: A pedir → Pedido → En camino al taller → Llegó al taller
+function Recorrido({ o }: { o: any }) {
+  const actual = PASOS_REPUESTO.findIndex(([v]) => v === o.repuesto_estado);
+  return (
+    <div className="flex flex-wrap items-center gap-1 text-xs">
+      {PASOS_REPUESTO.map(([v, l, campo], i) => (
+        <div key={v} className="flex items-center gap-1">
+          <div className={`rounded-full px-2 py-1 border ${i < actual ? "bg-success/15 border-success" : i === actual ? "bg-primary text-primary-foreground border-primary font-semibold" : "text-muted-foreground"}`}>
+            {l}{i <= actual && o[campo] ? ` · ${fechaCorta(o[campo])}` : ""}
+          </div>
+          {i < PASOS_REPUESTO.length - 1 && <span className="text-muted-foreground">→</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Repuestos({ ses, recarga, onCambio }: { ses: Ses; recarga: number; onCambio: () => void }) {
   const [lista, setLista] = useState<any[]>([]);
   const [locales, setLocales] = useState<Local[]>([]);
   const [prov, setProv] = useState<Record<number, string>>({});
+  const [verLlegados, setVerLlegados] = useState(false);
   const [r, setR] = useState(0);
   useEffect(() => { cargarLocales().then(setLocales); }, []);
   useEffect(() => {
-    db.from("ordenes").select("*").in("repuesto_estado", ["a_pedir", "pedido"]).neq("estado", "entregada")
-      .order("confirmada_at", { ascending: true })
-      .then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
-  }, [recarga, r]);
+    let q = db.from("ordenes").select("*")
+      .in("repuesto_estado", verLlegados ? ["llego"] : ["a_pedir", "pedido", "en_camino"])
+      .neq("estado", "entregada").order("confirmada_at", { ascending: !verLlegados }).limit(200);
+    if (!ses.gestor && ses.sucursalId) q = q.eq("sucursal_id", ses.sucursalId);
+    q.then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [recarga, r, verLlegados]);
   const cambiar = async (o: any, estado: string) => {
-    const { error } = await db.from("ordenes").update({ repuesto_estado: estado, repuesto_proveedor: prov[o.id] ?? o.repuesto_proveedor ?? null }).eq("id", o.id);
+    const { error } = await db.from("ordenes").update({ repuesto_estado: estado, repuesto_proveedor: prov[o.id] || o.repuesto_proveedor || null }).eq("id", o.id);
     if (error) return toast.error(error.message);
-    toast.success(estado === "pedido" ? "Marcado como pedido" : "Marcado como llegado");
+    toast.success(REPUESTO_UI[estado].l);
     setR(x => x + 1); onCambio();
   };
-  if (!ses.gestor) return null;
   return (
     <div className="space-y-3">
-      {lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay repuestos para pedir.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant={!verLlegados ? "default" : "outline"} onClick={() => setVerLlegados(false)}>En curso</Button>
+        <Button size="sm" variant={verLlegados ? "default" : "outline"} onClick={() => setVerLlegados(true)}>Llegaron al taller</Button>
+        <Button size="icon" variant="outline" className="ml-auto" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      {lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay repuestos acá.</p>}
       {lista.map(o => (
         <Card key={o.id}>
           <CardContent className="p-3 space-y-2">
@@ -668,19 +697,22 @@ function Repuestos({ ses, recarga, onCambio }: { ses: Ses; recarga: number; onCa
               <span className="text-sm">{nombreLocal(locales, o.sucursal_id)}</span>
             </div>
             <div><b>{o.repuesto_desc || "—"}</b> · {o.calidad} · {equipoDe(o)}</div>
+            <Recorrido o={o} />
             <div className="text-sm text-muted-foreground">
-              Confirmada {fecha(o.confirmada_at)} · Seña {plata(o.sena)} · {o.cliente_nombre}
-              {o.repuesto_proveedor ? ` · Proveedor: ${o.repuesto_proveedor}` : ""}
+              Seña {plata(o.sena)} · {o.cliente_nombre}{o.repuesto_proveedor ? ` · Proveedor: ${o.repuesto_proveedor}` : ""}
             </div>
-            <div className="flex flex-wrap gap-2 items-center">
-              {o.repuesto_estado === "a_pedir" && (
-                <>
-                  <Input className="w-48" placeholder="Proveedor (opcional)" value={prov[o.id] ?? ""} onChange={e => setProv(p => ({ ...p, [o.id]: e.target.value }))} />
-                  <Button size="sm" onClick={() => cambiar(o, "pedido")}>Marcar pedido</Button>
-                </>
-              )}
-              <Button size="sm" variant="outline" onClick={() => cambiar(o, "llego")}>Llegó</Button>
-            </div>
+            {ses.gestor && o.repuesto_estado !== "llego" && (
+              <div className="flex flex-wrap gap-2 items-center">
+                {o.repuesto_estado === "a_pedir" && (
+                  <>
+                    <Input className="w-48" placeholder="Proveedor (opcional)" value={prov[o.id] ?? ""} onChange={e => setProv(p => ({ ...p, [o.id]: e.target.value }))} />
+                    <Button size="sm" onClick={() => cambiar(o, "pedido")}>Marcar pedido</Button>
+                  </>
+                )}
+                {o.repuesto_estado === "pedido" && <Button size="sm" onClick={() => cambiar(o, "en_camino")}>En camino al taller</Button>}
+                <Button size="sm" variant="outline" onClick={() => cambiar(o, "llego")}>Llegó al taller</Button>
+              </div>
+            )}
           </CardContent>
         </Card>
       ))}
@@ -709,7 +741,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
   useEffect(() => {
     const todas = [...(o.fotos_ingreso || []), ...(o.fotos_salida || [])];
     if (!todas.length) return;
-    supabase.storage.from("reclamos").createSignedUrls(todas, 3600).then(({ data }) => setUrls((data || []).map(d => d.signedUrl).filter(Boolean) as string[]));
+    urlsFotos(todas).then(setUrls);
   }, [o.fotos_ingreso, o.fotos_salida]);
 
   const actualizar = async (cambios: any, ok: string) => {
@@ -723,11 +755,17 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
     if (error) return toast.error(error.message);
     setClave(data?.[0] || { pin: null, patron: null });
   };
-  const avisarCliente = () =>
+  const avisarCliente = () => {
+    db.from("ordenes").update({ aviso_cliente_at: new Date().toISOString() }).eq("id", o.id)
+      .then(({ error }: any) => {
+        if (error) return;
+        db.from("ordenes_eventos").insert({ orden_id: o.id, autor: ses.nombre, texto: "Se avisó al cliente que está para retirar" }).then(() => leer());
+      });
     abrirWhatsApp(telWhatsApp(o.cliente_telefono),
       o.resultado === "sin_solucion"
         ? `Hola ${o.cliente_nombre}, te escribimos de MyPhone. Tu ${equipoDe(o)} (orden ${o.numero}) ya está para retirar en el local ${local}. Lamentablemente no tuvo solución. Cualquier consulta, escribinos.`
         : `Hola ${o.cliente_nombre}, te escribimos de MyPhone. Tu ${equipoDe(o)} (orden ${o.numero}) ya está listo para retirar en el local ${local}. Acordate de traer el comprobante.`);
+  };
 
   return (
     <Dialog open onOpenChange={v => !v && onClose()}>
@@ -754,6 +792,8 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
             {o.repuesto_proveedor && <Dato l="Proveedor" v={o.repuesto_proveedor} />}
             <Dato l="PIN / patrón" v={o.tiene_clave ? "Cargado" : "No"} />
           </div>
+          {o.repuesto_estado && <Recorrido o={o} />}
+          {o.aviso_cliente_at && <div className="text-sm"><b>Aviso al cliente:</b> {fecha(o.aviso_cliente_at)} (desde ahí corren los 30 días para retirar)</div>}
           <div><b>Falla:</b> {o.falla}</div>
           {(checklistTexto(o.ingreso_checklist) || o.ingreso_estado) && (
             <div><b>Cómo ingresó:</b> {[checklistTexto(o.ingreso_checklist), o.ingreso_estado].filter(Boolean).join(". ")}</div>
@@ -789,7 +829,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
             <div className={`rounded-md border-2 p-2 ${tecTermino(o.tecnico_estado) ? "border-success bg-success/10" : o.tecnico_estado === "esperando_confirmacion" ? "border-warning bg-warning/10" : ""}`}>
               <b>Técnico:</b> {tecTexto(o.tecnico_estado)}{o.tecnico_nombre ? ` (${o.tecnico_nombre})` : ""} · {fecha(o.tecnico_actualizado_at)}
               {tecTermino(o.tecnico_estado) && <div className="text-sm">Probá el equipo y tocá <b>Terminar</b> para pasarla a Terminadas.</div>}
-              {o.tecnico_estado === "esperando_confirmacion" && !o.confirmada && <div className="text-sm">Avisale el presupuesto al cliente. Si acepta, tocá <b>Cliente confirmó la reparación</b>.</div>}
+              {o.diagnostico && !o.confirmada && o.tipo_ingreso === "diagnostico" && <div className="text-sm"><b>Diagnóstico:</b> {o.diagnostico}. Pasale el presupuesto al cliente; si acepta, tocá <b>Cliente confirmó la reparación</b>.</div>}
             </div>
           )}
 
@@ -992,18 +1032,21 @@ function PatronVer({ patron }: { patron: string }) {
 }
 
 function PantallaTecnico() {
-  const [ver, setVer] = useState<"activas" | "terminadas">("activas");
-  const [lista, setLista] = useState<any[]>([]);
+  const [ver, setVer] = useState<"ingresado" | "repuesto" | "terminado">("ingresado");
+  const [todas, setTodas] = useState<any[]>([]);
   const [cargando, setCargando] = useState(false);
   const [r, setR] = useState(0);
   useEffect(() => {
     setCargando(true);
-    db.rpc("tecnico_mis_ordenes", { p_terminadas: ver === "terminadas" }).then(({ data, error }: any) => {
+    db.rpc("tecnico_mis_ordenes").then(({ data, error }: any) => {
       if (error) toast.error(error.message);
-      setLista(data || []);
+      setTodas(data || []);
       setCargando(false);
     });
-  }, [ver, r]);
+  }, [r]);
+  const grupo = (o: any) => tecTermino(o.tecnico_estado) ? "terminado" : esperaRepuesto(o) ? "repuesto" : "ingresado";
+  const lista = todas.filter(o => grupo(o) === ver);
+  const cuenta = (g: string) => todas.filter(o => grupo(o) === g).length;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1011,11 +1054,13 @@ function PantallaTecnico() {
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="activas">Para hacer</TabsTrigger>
-          <TabsTrigger value="terminadas">Terminadas (las revisa el local)</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-3 h-auto">
+          <TabsTrigger value="ingresado">Ingresado ({cuenta("ingresado")})</TabsTrigger>
+          <TabsTrigger value="repuesto">Esperando repuesto ({cuenta("repuesto")})</TabsTrigger>
+          <TabsTrigger value="terminado">Terminado ({cuenta("terminado")})</TabsTrigger>
         </TabsList>
       </Tabs>
+      {ver === "terminado" && <p className="text-sm text-muted-foreground">Estas órdenes las revisa el local y las pasa a Terminadas.</p>}
       {cargando && <p className="text-sm text-muted-foreground">Cargando...</p>}
       {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
       {lista.map(o => <OrdenTecnico key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
@@ -1024,17 +1069,24 @@ function PantallaTecnico() {
 }
 
 function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
-  const [estado, setEstado] = useState<string>(o.tecnico_estado);
   const [diag, setDiag] = useState<string>(o.diagnostico || "");
   const [g, setG] = useState(false);
-  const cambio = estado !== o.tecnico_estado || diag !== (o.diagnostico || "");
-  const guardar = async () => {
-    if (tecTermino(estado) && !diag.trim()) return toast.error("Escribí qué se le hizo o por qué no tiene solución");
+  const terminada = tecTermino(o.tecnico_estado);
+  const enviar = async (estado: string | null, ok: string) => {
+    if (estado && !diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar");
     setG(true);
     const { error } = await db.rpc("tecnico_actualizar", { p_id: o.id, p_estado: estado, p_diagnostico: diag });
     setG(false);
     if (error) return toast.error(error.message);
-    toast.success("Guardado");
+    toast.success(ok);
+    onCambio();
+  };
+  const llego = async () => {
+    setG(true);
+    const { error } = await db.rpc("tecnico_repuesto_llego", { p_id: o.id });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Listo: el repuesto llegó. La orden vuelve a Ingresado");
     onCambio();
   };
   return (
@@ -1044,15 +1096,15 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
           <span className="text-xl font-bold">{o.numero}</span>
           <Badge variant="outline">{o.local}</Badge>
           <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
-          {o.repuesto_estado && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
-          {o.tipo_ingreso === "diagnostico" && !o.confirmada && <Badge variant="outline">Sin confirmar</Badge>}
+          {o.tipo_ingreso === "diagnostico" && !o.confirmada && <Badge variant="outline">Sin confirmar por el cliente</Badge>}
+          {terminada && <Badge className={o.tecnico_estado === "terminado" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{tecTexto(o.tecnico_estado)}</Badge>}
         </div>
         <div className="text-lg font-semibold">{o.equipo_tipo} {[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")}</div>
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 text-sm">
           <div className="space-y-1">
             <div><b>Falla:</b> {o.falla}</div>
             {o.repuesto_desc && <div><b>Trabajo:</b> {o.repuesto_desc}{o.calidad ? ` · ${o.calidad}` : ""}</div>}
-            {o.ingreso && <div><b>Cómo ingresó:</b> {o.ingreso}</div>}
+            {(checklistTexto(o.ingreso_checklist) || o.ingreso) && <div><b>Cómo ingresó:</b> {[checklistTexto(o.ingreso_checklist), o.ingreso].filter(Boolean).join(". ")}</div>}
             {o.accesorios && <div><b>Accesorios:</b> {o.accesorios}</div>}
             {o.equipo_serie && <div><b>N° serie:</b> {o.equipo_serie}</div>}
             <div className="text-xs text-muted-foreground">Recibida {fecha(o.tecnico_asignada_at)}</div>
@@ -1064,19 +1116,24 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
             {o.patron && <PatronVer patron={o.patron} />}
           </div>
         </div>
-        <F label="Estado">
-          <Select value={estado} onValueChange={setEstado}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>{TECNICO_ESTADOS.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
-          </Select>
-        </F>
-        {estado === "esperando_confirmacion" && (
-          <p className="text-sm rounded-md border border-warning bg-warning/10 p-2">Escribí en el diagnóstico qué hay que hacer y el repuesto, así el local le pasa el presupuesto al cliente.</p>
+        {o.repuesto_estado && <Recorrido o={o} />}
+        {esperaRepuesto(o) && (
+          <Button onClick={llego} disabled={g} className="w-full h-12 text-base" variant="secondary">
+            <CheckCircle2 className="w-5 h-5 mr-2" />Llegó el repuesto
+          </Button>
         )}
-        <F label={tecTermino(estado) ? "Qué se le hizo / por qué no tiene solución *" : "Diagnóstico"}>
-          <Textarea rows={3} value={diag} onChange={e => setDiag(e.target.value)} />
+        <F label="Diagnóstico (qué tiene y qué se le hizo)">
+          <Textarea rows={3} value={diag} onChange={e => setDiag(e.target.value)} disabled={terminada} />
         </F>
-        <Button onClick={guardar} disabled={g || !cambio}>{g ? "Guardando..." : "Guardar"}</Button>
+        {!terminada ? (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={g || diag === (o.diagnostico || "")} onClick={() => enviar(null, "Diagnóstico guardado")}>Guardar diagnóstico</Button>
+            <Button disabled={g} onClick={() => enviar("terminado", "Terminado: el local la revisa")}>Terminado</Button>
+            <Button disabled={g} variant="destructive" onClick={() => enviar("sin_solucion", "Marcada sin solución")}>Sin solución</Button>
+          </div>
+        ) : (
+          <Button size="sm" variant="ghost" disabled={g} onClick={() => enviar("ingresado", "Volvió a Ingresado")}>Volver a Ingresado</Button>
+        )}
       </CardContent>
     </Card>
   );

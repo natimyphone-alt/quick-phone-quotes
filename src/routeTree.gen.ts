@@ -15,6 +15,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppIndexRouteImport } from './routes/app.index'
 import { Route as AppReclamosRouteImport } from './routes/app.reclamos'
 import { Route as AppOrdenesRouteImport } from './routes/app.ordenes'
+import { Route as AppInsumosRouteImport } from './routes/app.insumos'
 import { Route as AppIlliaRouteImport } from './routes/app.illia'
 import { Route as AppHistorialRouteImport } from './routes/app.historial'
 import { Route as AppEstadisticasRouteImport } from './routes/app.estadisticas'
@@ -49,6 +50,11 @@ const AppReclamosRoute = AppReclamosRouteImport.update({
 const AppOrdenesRoute = AppOrdenesRouteImport.update({
   id: '/ordenes',
   path: '/ordenes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInsumosRoute = AppInsumosRouteImport.update({
+  id: '/insumos',
+  path: '/insumos',
   getParentRoute: () => AppRoute,
 } as any)
 const AppIlliaRoute = AppIlliaRouteImport.update({
@@ -86,6 +92,7 @@ export interface FileRoutesByFullPath {
   '/app/estadisticas': typeof AppEstadisticasRoute
   '/app/historial': typeof AppHistorialRoute
   '/app/illia': typeof AppIlliaRoute
+  '/app/insumos': typeof AppInsumosRoute
   '/app/ordenes': typeof AppOrdenesRoute
   '/app/reclamos': typeof AppReclamosRoute
   '/app/': typeof AppIndexRoute
@@ -98,6 +105,7 @@ export interface FileRoutesByTo {
   '/app/estadisticas': typeof AppEstadisticasRoute
   '/app/historial': typeof AppHistorialRoute
   '/app/illia': typeof AppIlliaRoute
+  '/app/insumos': typeof AppInsumosRoute
   '/app/ordenes': typeof AppOrdenesRoute
   '/app/reclamos': typeof AppReclamosRoute
   '/app': typeof AppIndexRoute
@@ -112,6 +120,7 @@ export interface FileRoutesById {
   '/app/estadisticas': typeof AppEstadisticasRoute
   '/app/historial': typeof AppHistorialRoute
   '/app/illia': typeof AppIlliaRoute
+  '/app/insumos': typeof AppInsumosRoute
   '/app/ordenes': typeof AppOrdenesRoute
   '/app/reclamos': typeof AppReclamosRoute
   '/app/': typeof AppIndexRoute
@@ -127,6 +136,7 @@ export interface FileRouteTypes {
     | '/app/estadisticas'
     | '/app/historial'
     | '/app/illia'
+    | '/app/insumos'
     | '/app/ordenes'
     | '/app/reclamos'
     | '/app/'
@@ -139,6 +149,7 @@ export interface FileRouteTypes {
     | '/app/estadisticas'
     | '/app/historial'
     | '/app/illia'
+    | '/app/insumos'
     | '/app/ordenes'
     | '/app/reclamos'
     | '/app'
@@ -152,6 +163,7 @@ export interface FileRouteTypes {
     | '/app/estadisticas'
     | '/app/historial'
     | '/app/illia'
+    | '/app/insumos'
     | '/app/ordenes'
     | '/app/reclamos'
     | '/app/'
@@ -207,6 +219,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrdenesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/insumos': {
+      id: '/app/insumos'
+      path: '/insumos'
+      fullPath: '/app/insumos'
+      preLoaderRoute: typeof AppInsumosRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/illia': {
       id: '/app/illia'
       path: '/illia'
@@ -251,6 +270,7 @@ interface AppRouteChildren {
   AppEstadisticasRoute: typeof AppEstadisticasRoute
   AppHistorialRoute: typeof AppHistorialRoute
   AppIlliaRoute: typeof AppIlliaRoute
+  AppInsumosRoute: typeof AppInsumosRoute
   AppOrdenesRoute: typeof AppOrdenesRoute
   AppReclamosRoute: typeof AppReclamosRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -262,6 +282,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppEstadisticasRoute: AppEstadisticasRoute,
   AppHistorialRoute: AppHistorialRoute,
   AppIlliaRoute: AppIlliaRoute,
+  AppInsumosRoute: AppInsumosRoute,
   AppOrdenesRoute: AppOrdenesRoute,
   AppReclamosRoute: AppReclamosRoute,
   AppIndexRoute: AppIndexRoute,

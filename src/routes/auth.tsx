@@ -63,49 +63,21 @@ function AuthPage() {
           <CardDescription>Ingresá para gestionar tus presupuestos</CardDescription>
         </CardHeader>
         <CardContent>
-          <Tabs defaultValue="login">
-            <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="login">Ingresar</TabsTrigger>
-              <TabsTrigger value="signup">Registrarse</TabsTrigger>
-            </TabsList>
-            <TabsContent value="login">
-              <form onSubmit={handleLogin} className="space-y-4 mt-4">
-                <div className="space-y-2">
-                  <Label>Email</Label>
-                  <Input type="email" required value={email} onChange={e => setEmail(e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Contraseña</Label>
-                  <Input type="password" required value={password} onChange={e => setPassword(e.target.value)} />
-                </div>
-                <Button type="submit" className="w-full h-11 text-base" disabled={loading}>
-                  {loading ? "Ingresando..." : "Ingresar"}
-                </Button>
-              </form>
-            </TabsContent>
-            <TabsContent value="signup">
-              <form onSubmit={handleSignup} className="space-y-4 mt-4">
-                <div className="space-y-2">
-                  <Label>Nombre</Label>
-                  <Input required value={nombre} onChange={e => setNombre(e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Email</Label>
-                  <Input type="email" required value={email} onChange={e => setEmail(e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Contraseña</Label>
-                  <Input type="password" minLength={6} required value={password} onChange={e => setPassword(e.target.value)} />
-                </div>
-                <Button type="submit" className="w-full h-11 text-base" disabled={loading}>
-                  {loading ? "Creando..." : "Crear cuenta"}
-                </Button>
-                <p className="text-xs text-muted-foreground text-center">
-                  Tu sucursal y rol los asigna un administrador.
-                </p>
-              </form>
-            </TabsContent>
-          </Tabs>
+          {/* Solo ingreso: los usuarios los crea un administrador en Supabase */}
+          <form onSubmit={handleLogin} className="space-y-4 mt-2">
+            <div className="space-y-2">
+              <Label>Email</Label>
+              <Input type="email" required value={email} onChange={e => setEmail(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label>Contraseña</Label>
+              <Input type="password" required value={password} onChange={e => setPassword(e.target.value)} />
+            </div>
+            <Button type="submit" className="w-full h-11 text-base" disabled={loading}>
+              {loading ? "Ingresando..." : "Ingresar"}
+            </Button>
+            <p className="text-xs text-muted-foreground text-center">Si no tenés usuario, pedíselo a un administrador.</p>
+          </form>
         </CardContent>
       </Card>
     </div>

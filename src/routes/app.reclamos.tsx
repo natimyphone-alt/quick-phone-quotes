@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
 import { Camera, CheckCircle2, Clock, MessageCircle, RefreshCw, Search, Send, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
 
@@ -102,21 +103,6 @@ function telWhatsApp(tel?: string | null) {
   return t;
 }
 
-// Achica las fotos del celular antes de subirlas (máx. 1600 px, JPEG)
-async function comprimirImagen(file: File): Promise<Blob> {
-  if (!file.type.startsWith("image/")) return file;
-  try {
-    const bmp = await createImageBitmap(file);
-    const escala = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bmp.width * escala);
-    canvas.height = Math.round(bmp.height * escala);
-    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>(res => canvas.toBlob(b => res(b || file), "image/jpeg", 0.8));
-  } catch {
-    return file;
-  }
-}
 
 // ------------------------------------------------------------------
 // Locales (se leen con una función de la base)
@@ -259,7 +245,7 @@ function textoGrupo(c: any, local?: string, conFotos = false) {
     l.push(`Presupuesto: ${c.rep_presupuesto || "-"}`);
     l.push(`Seña: ${c.rep_sena || "-"}`);
     l.push(`Saldo: ${c.rep_saldo || "-"}`);
-    l.push(`Cómo vuelve: ${c.rep_estado_hoy || labelDe(ESTADOS_TODOS, c.estado_producto)}`);
+    l.push(`Estado del equipo al ingreso: ${estadoIngresoTexto(c) || labelDe(ESTADOS_TODOS, c.estado_producto)}`);
   } else if (esProducto(c)) {
     l.push(`Producto: ${c.producto_u_orden}${c.es_original_marca ? " (ORIGINAL)" : ""}`);
     l.push(`Compró: ${fechaCorta(c.fecha_compra)} · Pagó con: ${c.forma_pago} · Ticket: ${c.con_ticket ? "Sí" : "No"}`);
@@ -268,6 +254,7 @@ function textoGrupo(c: any, local?: string, conFotos = false) {
       l.push(`Completo con accesorios: ${siNo(c.prod_completo)} · Packaging en buen estado: ${siNo(c.prod_packaging_ok)}`);
       l.push(`Marcas de uso: ${siNo(c.prod_marcas_uso)}${c.prod_marcas_uso && c.prod_marcas_desc ? ` (${c.prod_marcas_desc})` : ""}`);
       if (c.prod_liquidacion != null) l.push(`Liquidación o promo: ${siNo(c.prod_liquidacion)}`);
+      if (c.prod_probado_venta != null) l.push(`Se probó antes de vender: ${siNo(c.prod_probado_venta)}`);
     } else if (c.estado_producto) {
       l.push(`Estado: ${labelDe(ESTADOS_TODOS, c.estado_producto)}`);
     }
@@ -276,7 +263,7 @@ function textoGrupo(c: any, local?: string, conFotos = false) {
   } else if (c.tema_detalle) {
     l.push(`Tema: ${c.tema_detalle}`);
   }
-  if (c.que_pasa) l.push(`${c.tipo === "reparacion" ? "Qué falla ahora" : c.tipo === "uso_nc" ? "Qué se lleva" : "Qué pasa"}: ${c.que_pasa}`);
+  if (c.que_pasa) l.push(`${c.tipo === "reparacion" ? "Qué falla ahora" : c.tipo === "uso_nc" ? "Qué se lleva" : "Motivo del reclamo"}: ${c.que_pasa}`);
   if (c.que_probamos) l.push(`Qué probamos: ${c.que_probamos}`);
   if (c.que_pide) l.push(`Pide: ${labelDe(QUE_PIDE_TODOS, c.que_pide)}`);
   if (c.amenaza_externa) l.push("ATENCIÓN: nombró Defensa del Consumidor, abogado o redes");
@@ -312,7 +299,7 @@ function textoResumen(c: any, eventos: any[]) {
   l.push("");
   if (c.resolucion) l.push(`*Decisión:* ${c.resolucion}`);
   if (c.nota_credito_autorizada_por)
-    l.push(`*Nota de crédito:* autorizada por ${c.nota_credito_autorizada_por}${c.nota_credito_nro ? ` · N° ${c.nota_credito_nro}` : ""}`);
+    l.push(`*Corresponde nota de crédito* (decidió ${c.nota_credito_autorizada_por})${c.nota_credito_nro ? ` · ${c.nota_credito_nro}` : ""}`);
   if (c.estado === "resuelto") l.push(`*Caso cerrado*${c.resuelto_at ? ` el ${fecha(c.resuelto_at)}` : ""}`);
   else if (c.vence_at) l.push(`Plazo para resolver: ${fecha(c.vence_at)}`);
   return l.join("\n").replace(/\n{3,}/g, "\n\n");
@@ -431,6 +418,7 @@ const FORM_VACIO = {
   prod_marcas_uso: null as SN,
   prod_marcas_desc: "",
   prod_liquidacion: null as SN,
+  prod_probado_venta: null as SN,
   estado_producto: "",
   que_pasa: "",
   que_probamos: "",
@@ -446,11 +434,23 @@ const FORM_VACIO = {
   rep_sena: "",
   rep_saldo: "",
   rep_estado_hoy: "",
+  rep_estado_checklist: {} as Record<string, boolean>,
   nc_id: null as number | null,
 };
 
-const CAMPOS_REP = ["rep_fecha_ingreso", "rep_taller", "rep_trabajo", "rep_calidad", "rep_remito", "rep_presupuesto", "rep_sena", "rep_saldo", "rep_estado_hoy"] as const;
-const CAMPOS_PROD = ["prod_fallado", "prod_falla", "prod_completo", "prod_packaging_ok", "prod_marcas_uso", "prod_marcas_desc", "prod_liquidacion"] as const;
+const CHECK_ESTADO: [string, string][] = [
+  ["no_enciende", "No enciende"], ["pantalla_rota", "Pantalla rota o marcada"], ["tapa_rota", "Tapa trasera rota"],
+  ["golpes", "Golpes"], ["rayas", "Rayas"], ["humedad", "Signos de humedad"], ["bateria_hinchada", "Batería hinchada"],
+  ["sin_bandeja", "Sin bandeja SIM"], ["sin_chip", "Sin chip"], ["sin_sd", "Sin tarjeta SD"],
+  ["faltan_botones", "Le faltan teclas o botones"], ["otro_taller", "Viene de otro taller"],
+];
+const estadoIngresoTexto = (c: any) => {
+  const marcas = CHECK_ESTADO.filter(([k]) => c?.rep_estado_checklist?.[k]).map(([, l]) => l).join(", ");
+  return [marcas, c.rep_estado_hoy].filter(Boolean).join(". ") || (c.rep_estado_checklist ? "Sin observaciones" : "");
+};
+
+const CAMPOS_REP = ["rep_fecha_ingreso", "rep_taller", "rep_trabajo", "rep_calidad", "rep_remito", "rep_presupuesto", "rep_sena", "rep_saldo", "rep_estado_hoy", "rep_estado_checklist"] as const;
+const CAMPOS_PROD = ["prod_fallado", "prod_falla", "prod_completo", "prod_packaging_ok", "prod_marcas_uso", "prod_marcas_desc", "prod_liquidacion", "prod_probado_venta"] as const;
 
 function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal: boolean; onCreado: () => void; irACasos: () => void }) {
   const { user } = useAuth();
@@ -511,7 +511,6 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
       if (vacio(form.rep_presupuesto)) f.push("presupuesto que se pasó");
       if (vacio(form.rep_sena)) f.push("seña (cuándo y cómo pagó)");
       if (vacio(form.rep_saldo)) f.push("saldo (cuándo y cómo pagó)");
-      if (vacio(form.rep_estado_hoy)) f.push("cómo vuelve el equipo hoy");
     }
     if (esProd) {
       if (vacio(form.producto_u_orden)) f.push("producto");
@@ -524,10 +523,11 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
       if (form.prod_marcas_uso === null) f.push("¿tiene marcas de uso?");
       if (form.prod_marcas_uso && vacio(form.prod_marcas_desc)) f.push("descripción de las marcas de uso");
       if (form.prod_liquidacion === null) f.push("¿se vendió en liquidación o promo?");
+      if (form.prod_probado_venta === null) f.push("¿se probó antes de vender?");
     }
     if (esVarios && vacio(form.tema_detalle)) f.push("de qué se trata");
     if (esUsoNc && !form.nc_id) f.push("elegir la nota de crédito");
-    if (vacio(form.que_pasa)) f.push(esUsoNc ? "qué se lleva" : esVarios ? "qué pasa" : esReparacion ? "qué falla ahora" : "qué pasa");
+    if (vacio(form.que_pasa)) f.push(esUsoNc ? "qué se lleva" : esReparacion ? "qué falla ahora" : "motivo del reclamo");
     if (!esVarios && !esUsoNc) {
       if (vacio(form.que_probamos)) f.push("qué probamos");
       if (esProd && !form.que_pide) f.push("qué pide el cliente");
@@ -547,10 +547,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
       for (let i = 0; i < fotos.length; i++) {
         const blob = await comprimirImagen(fotos[i]);
         comprimidas.push(new File([blob], `foto-${i + 1}.jpg`, { type: "image/jpeg" }));
-        const ruta = `${form.sucursal_id}/${Date.now()}-${i}.jpg`;
-        const { error } = await supabase.storage.from("reclamos").upload(ruta, blob, { contentType: "image/jpeg" });
-        if (error) throw new Error(`No se pudo subir la foto ${i + 1}: ${error.message}`);
-        rutas.push(ruta);
+        rutas.push(await subirFoto(blob, `pendientes/${form.sucursal_id}/${Date.now()}-${i}.jpg`));
       }
 
       const datos: Record<string, any> = { ...form, user_id: user.id, fotos: rutas };
@@ -699,10 +696,18 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
                 <Input placeholder="Ej: $42.500 el 14/11 con débito" value={form.rep_saldo} onChange={e => set("rep_saldo", e.target.value)} />
               </F>
 
-              <Seccion titulo="Cómo vuelve hoy" />
-              <F label="¿Cómo vuelve el equipo hoy? *" full>
-                <Textarea rows={3}
-                  placeholder="Describí golpes, rayas, humedad o si falta algo, comparado con la orden de ingreso. Ej: rayón nuevo en la esquina de abajo a la derecha, el resto igual que en la foto de ingreso"
+              <Seccion titulo="Estado del equipo al ingreso" />
+              <p className="sm:col-span-2 text-sm text-muted-foreground">Tildá solo lo que está mal o falta.</p>
+              <div className="sm:col-span-2 grid grid-cols-2 gap-2">
+                {CHECK_ESTADO.map(([k, l]) => (
+                  <label key={k} className="flex items-center gap-2 text-sm rounded-md border p-2 cursor-pointer">
+                    <input type="checkbox" className="w-4 h-4" checked={!!form.rep_estado_checklist[k]}
+                      onChange={e => set("rep_estado_checklist", { ...form.rep_estado_checklist, [k]: e.target.checked })} />{l}
+                  </label>
+                ))}
+              </div>
+              <F label="Otros detalles del estado" full>
+                <Textarea rows={2} placeholder="Ej: rayón nuevo en la esquina de abajo a la derecha"
                   value={form.rep_estado_hoy} onChange={e => set("rep_estado_hoy", e.target.value)} />
               </F>
             </>
@@ -733,6 +738,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
               )}
 
               <Seccion titulo="Estado del producto" />
+              <SiNoPregunta label="¿Se probó antes de vender?" v={form.prod_probado_venta} on={v => set("prod_probado_venta", v)} />
               <SiNoPregunta label="¿Se vendió en liquidación o promo?" v={form.prod_liquidacion} on={v => set("prod_liquidacion", v)} />
               {form.prod_liquidacion && (
                 <p className="sm:col-span-2 text-sm rounded-md bg-warning/10 border border-warning p-3">
@@ -769,7 +775,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
 
           {(
             <>
-              <F label={esUsoNc ? "Qué se lleva con la nota de crédito *" : esReparacion ? "Qué falla ahora (en una frase) *" : esVarios ? "Contá qué pasa *" : "Qué pasa (en una frase) *"} full>
+              <F label={esUsoNc ? "Qué se lleva con la nota de crédito *" : esReparacion ? "Qué falla ahora (en una frase) *" : "Motivo del reclamo *"} full>
                 <Textarea rows={2} placeholder={esUsoNc ? "Ej: auriculares JBL Tune 520" : esReparacion ? "Ej: la pantalla quedó sin imagen" : esVarios ? "Todo lo que haga falta para entender el caso" : "Ej: compró el modelo equivocado"} value={form.que_pasa} onChange={e => set("que_pasa", e.target.value)} />
               </F>
               {!esUsoNc && <>
@@ -871,16 +877,17 @@ function BuscarOrden({ onElegir }: { onElegir: (o: any) => void }) {
   const [elegida, setElegida] = useState<string>("");
   const buscar = async () => {
     const t = texto.replace(/[,()%*]/g, " ").trim();
-    if (!t) return toast.error("Escribí el N° de orden (ej: 0012R), el teléfono o el nombre del cliente");
-    const { data, error } = await db.from("ordenes").select("*")
-      .or(`numero.ilike.%${t}%,cliente_telefono.ilike.%${t}%,cliente_nombre.ilike.%${t}%`)
-      .order("created_at", { ascending: false }).limit(10);
+    let q = db.from("ordenes").select("*").order("created_at", { ascending: false }).limit(t ? 10 : 20);
+    if (t) q = q.or(`numero.ilike.%${t}%,cliente_telefono.ilike.%${t}%,cliente_nombre.ilike.%${t}%`);
+    else q = q.eq("estado", "entregada");
+    const { data, error } = await q;
     if (error) return toast.error(`No se pudieron buscar las órdenes: ${error.message}`);
     setRes(data || []);
   };
   return (
     <div className="sm:col-span-2 space-y-2 rounded-md border p-3 bg-muted/30">
       <Label>Buscar la orden en el Hub (completa los datos sola)</Label>
+      <p className="text-xs text-muted-foreground">Escribí el N°, teléfono o nombre, o tocá Buscar sin escribir para ver las últimas entregadas.</p>
       <div className="flex gap-2">
         <Input placeholder="N° de orden (0012R), teléfono o nombre" value={texto}
           onChange={e => setTexto(e.target.value)} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), buscar())} />
@@ -949,7 +956,7 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
               <p className="text-sm">Los originales salen probados del local: en principio no tienen cambio. Lo confirma el encargado.</p>
             )}
             {pideDevolucion(caso) && (
-              <p className="text-sm">Pide devolución: no se devuelve en el momento. Si el encargado la autoriza, se hace con nota de crédito y la emitís vos.</p>
+              <p className="text-sm">Pide devolución: no se devuelve en el momento. Si el encargado decide que corresponde, se hace con nota de crédito y la emitís vos.</p>
             )}
             {caso.prod_completo === false && (
               <p className="text-sm">Si no está completo, en principio no tiene cambio. Lo confirma el encargado.</p>
@@ -1142,8 +1149,7 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
   useEffect(() => {
     cargarEventos();
     if (caso.fotos?.length) {
-      supabase.storage.from("reclamos").createSignedUrls(caso.fotos, 3600)
-        .then(({ data }) => setUrls((data || []).map((d: any) => d.signedUrl).filter(Boolean)));
+      urlsFotos(caso.fotos).then(setUrls);
     }
   }, [caso.id]);
 
@@ -1209,7 +1215,7 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
                 <Dato l="Presupuesto" v={caso.rep_presupuesto || "—"} />
                 <Dato l="Seña" v={caso.rep_sena || "—"} />
                 <Dato l="Saldo" v={caso.rep_saldo || "—"} />
-                <Dato l="Cómo vuelve" v={caso.rep_estado_hoy || labelDe(ESTADOS_TODOS, caso.estado_producto)} />
+                <Dato l="Estado al ingreso" v={estadoIngresoTexto(caso) || labelDe(ESTADOS_TODOS, caso.estado_producto)} />
               </>
             ) : esProducto(caso) ? (
               <>
@@ -1225,6 +1231,7 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
                     <Dato l="Packaging en buen estado" v={siNo(caso.prod_packaging_ok)} />
                     <Dato l="Marcas de uso" v={siNo(caso.prod_marcas_uso) + (caso.prod_marcas_uso && caso.prod_marcas_desc ? ` (${caso.prod_marcas_desc})` : "")} />
                     {caso.prod_liquidacion != null && <Dato l="Liquidación o promo" v={siNo(caso.prod_liquidacion)} />}
+                    {caso.prod_probado_venta != null && <Dato l="Se probó antes de vender" v={siNo(caso.prod_probado_venta)} />}
                   </>
                 ) : (
                   <Dato l="Estado del producto" v={labelDe(ESTADOS_TODOS, caso.estado_producto)} />
@@ -1242,17 +1249,17 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
               <div><b>Remito de ingreso:</b> {caso.rep_remito || "—"}</div>
             </>
           )}
-          <div><b>{caso.tipo === "reparacion" ? "Qué falla ahora" : "Qué pasa"}:</b> {caso.que_pasa}</div>
+          <div><b>{caso.tipo === "reparacion" ? "Qué falla ahora" : caso.tipo === "uso_nc" ? "Qué se lleva" : "Motivo del reclamo"}:</b> {caso.que_pasa}</div>
           {caso.que_probamos && <div><b>Qué probamos:</b> {caso.que_probamos}</div>}
           {caso.resolucion && <div><b>Resolución:</b> {caso.resolucion}</div>}
           {caso.nota_credito_autorizada_por && !caso.nota_credito_nro && !ncNro && (
             <div className="rounded-md border border-success bg-success/10 p-3 space-y-2">
-              <p><b>Nota de crédito autorizada.</b> El local la emite en el sistema por el total, le avisa al cliente y la carga acá con la foto.</p>
+              <p><b>Corresponde nota de crédito.</b> El local la emite en el sistema por el total, le avisa al cliente y la carga acá con la foto.</p>
               <Button size="sm" variant="outline" onClick={() => setCargarNC(true)}>Cargar la nota de crédito emitida</Button>
             </div>
           )}
           {caso.nota_credito_autorizada_por && (
-            <div><b>Nota de crédito:</b> autorizada por {caso.nota_credito_autorizada_por}{(ncNro || caso.nota_credito_nro) ? ` · ${ncNro || caso.nota_credito_nro}` : ""}</div>
+            <div><b>Corresponde nota de crédito:</b> decidió {caso.nota_credito_autorizada_por}{(ncNro || caso.nota_credito_nro) ? ` · ${ncNro || caso.nota_credito_nro}` : ""}</div>
           )}
           {caso.tipo === "uso_nc" && ncUso && (
             <div className="rounded-md border p-3 space-y-2">
@@ -1322,7 +1329,7 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
                 <div className="sm:col-span-2 flex flex-wrap gap-2">
                   <Button onClick={() => guardar()} disabled={guardando}>Guardar</Button>
                   {pideDevolucion(caso) && !caso.nota_credito_autorizada_por && (
-                    <Button variant="outline" onClick={autorizarNC} disabled={guardando}>Autorizar nota de crédito</Button>
+                    <Button variant="outline" onClick={autorizarNC} disabled={guardando}>Corresponde nota de crédito</Button>
                   )}
                 </div>
               </CardContent>
@@ -1472,7 +1479,7 @@ function AjusteFila({ c, onGuardar }: { c: any; onGuardar: (clave: string, valor
 // ------------------------------------------------------------------
 // 5. Notas de crédito
 // ------------------------------------------------------------------
-const NC_ESTADOS: Record<string, string> = { pendiente: "Pendiente de autorizar", autorizada: "Autorizada, sin usar", usada: "Usada" };
+const NC_ESTADOS: Record<string, string> = { pendiente: "Pendiente de autorizar", autorizada: "Disponible", usada: "Usada" };
 const NC_BADGE: Record<string, string> = {
   pendiente: "bg-warning text-warning-foreground",
   autorizada: "bg-success text-success-foreground",
@@ -1484,7 +1491,8 @@ const limpiarBusqueda = (t: string) => t.replace(/[,()%*]/g, " ").trim();
 
 async function buscarNotas(texto: string) {
   const t = limpiarBusqueda(texto);
-  let q = db.from("notas_credito").select("*").order("created_at", { ascending: false }).limit(15);
+  let q = db.from("notas_credito").select("*").order("created_at", { ascending: false }).limit(t ? 15 : 100);
+  if (!t) q = q.eq("estado", "autorizada");
   if (t) {
     const num = t.toUpperCase().replace(/^NC-?\s*/, "");
     if (/^\d{1,5}$/.test(num)) q = q.or(`numero.eq.NC-${num.padStart(4, "0")},cliente_telefono.ilike.%${num}%`);
@@ -1516,7 +1524,6 @@ function BuscarNC({ sucursalId, elegida, onElegir }: { sucursalId: string; elegi
   const [res, setRes] = useState<any[] | null>(null);
   const [buscando, setBuscando] = useState(false);
   const buscar = async () => {
-    if (!limpiarBusqueda(texto)) return toast.error("Escribí el número (NC-0001), el nombre o el teléfono del cliente");
     setBuscando(true);
     setRes(await buscarNotas(texto));
     setBuscando(false);
@@ -1525,9 +1532,8 @@ function BuscarNC({ sucursalId, elegida, onElegir }: { sucursalId: string; elegi
   if (elegida) {
     const otroLocal = sucursalId && String(elegida.sucursal_id) !== String(sucursalId);
     const aviso = elegida.estado === "usada" ? `Ya se usó el ${fecha(elegida.usada_at)}: va a salir amarillo.`
-      : elegida.estado === "pendiente" ? "Todavía no está autorizada: va a salir amarillo y lo decide el encargado."
       : otroLocal ? `Es de otro local (${elegida.sucursal_nombre}): va a salir amarillo y lo decide el encargado.`
-      : "Está autorizada y es de este local: va a salir verde.";
+      : "Está disponible y es de este local: va a salir verde.";
     const ok = elegida.estado === "autorizada" && !otroLocal;
     return (
       <div className={`sm:col-span-2 rounded-md border-2 p-3 space-y-2 ${ok ? "border-success bg-success/10" : "border-warning bg-warning/10"}`}>
@@ -1540,6 +1546,7 @@ function BuscarNC({ sucursalId, elegida, onElegir }: { sucursalId: string; elegi
   return (
     <div className="sm:col-span-2 space-y-2">
       <Label>Nota de crédito *</Label>
+      <p className="text-xs text-muted-foreground">Tocá Buscar sin escribir para ver todas las disponibles.</p>
       <div className="flex gap-2">
         <Input placeholder="N° (NC-0001), nombre o teléfono del cliente" value={texto}
           onChange={e => setTexto(e.target.value)} onKeyDown={e => e.key === "Enter" && buscar()} />
@@ -1593,9 +1600,7 @@ function CargarNC({ reclamo, onClose, onCargada }: { reclamo?: any; onClose: () 
     setGuardando(true);
     try {
       const blob = await comprimirImagen(foto!);
-      const ruta = `nc/${f.sucursal_id}/${Date.now()}.jpg`;
-      const up = await supabase.storage.from("reclamos").upload(ruta, blob, { contentType: "image/jpeg" });
-      if (up.error) throw new Error(`No se pudo subir la foto: ${up.error.message}`);
+      const ruta = await subirFoto(blob, `nc/${f.sucursal_id}/${Date.now()}.jpg`);
       const { data, error } = await db.from("notas_credito").insert({
         sucursal_id: Number(f.sucursal_id),
         cliente_nombre: f.cliente_nombre.trim(),
@@ -1650,9 +1655,7 @@ function CargarNC({ reclamo, onClose, onCargada }: { reclamo?: any; onClose: () 
           </div>
         </div>
         <p className="text-sm text-muted-foreground">
-          {reclamo?.nota_credito_autorizada_por
-            ? "Como el caso ya está autorizado, la nota de crédito queda autorizada."
-            : "Queda pendiente hasta que la autorice un encargado o administrador."}
+          La nota de crédito queda lista para usar.
         </p>
         <div className="flex gap-2">
           <Button onClick={guardar} disabled={guardando}>{guardando ? "Guardando..." : "Guardar nota de crédito"}</Button>
@@ -1666,7 +1669,7 @@ function CargarNC({ reclamo, onClose, onCargada }: { reclamo?: any; onClose: () 
 // Pestaña "Notas de crédito"
 function NotasCredito({ puedeGestionar, recarga }: { puedeGestionar: boolean; recarga: number }) {
   const sesion = useSesion();
-  const [filtro, setFiltro] = useState(puedeGestionar ? "pendiente" : "autorizada");
+  const [filtro, setFiltro] = useState("autorizada");
   const [soloLocal, setSoloLocal] = useState(!puedeGestionar);
   const [texto, setTexto] = useState("");
   const [lista, setLista] = useState<any[]>([]);
@@ -1693,15 +1696,9 @@ function NotasCredito({ puedeGestionar, recarga }: { puedeGestionar: boolean; re
   }, [filtro, soloLocal, texto, recarga, r]);
 
   const verFoto = async (ruta: string) => {
-    const { data, error } = await supabase.storage.from("reclamos").createSignedUrl(ruta, 3600);
-    if (error || !data) return toast.error("No se pudo abrir la foto");
-    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
-  };
-  const autorizar = async (id: number) => {
-    const { error } = await db.rpc("nc_autorizar", { p_id: id });
-    if (error) return toast.error(error.message);
-    toast.success("Nota de crédito autorizada");
-    setR(x => x + 1);
+    const [url] = await urlsFotos([ruta]);
+    if (!url) return toast.error("No se pudo abrir la foto (puede que ya se haya borrado)");
+    window.open(url, "_blank", "noopener,noreferrer");
   };
   const marcarUsada = async (id: number) => {
     const { error } = await db.rpc("nc_marcar_usada", { p_id: id, p_reclamo: null });
@@ -1717,8 +1714,7 @@ function NotasCredito({ puedeGestionar, recarga }: { puedeGestionar: boolean; re
         <Select value={filtro} onValueChange={setFiltro}>
           <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="pendiente">Pendientes de autorizar</SelectItem>
-            <SelectItem value="autorizada">Autorizadas, sin usar</SelectItem>
+            <SelectItem value="autorizada">Disponibles (sin usar)</SelectItem>
             <SelectItem value="usada">Usadas</SelectItem>
             <SelectItem value="todas">Todas</SelectItem>
           </SelectContent>
@@ -1740,12 +1736,10 @@ function NotasCredito({ puedeGestionar, recarga }: { puedeGestionar: boolean; re
         <Card key={nc.id}>
           <CardContent className="p-3 space-y-2">
             <NcFila nc={nc} />
-            {nc.estado === "autorizada" && nc.autorizada_por && <div className="text-xs">Autorizó: {nc.autorizada_por}</div>}
             {nc.estado === "usada" && <div className="text-xs">Usada el {fecha(nc.usada_at)}{nc.usada_por ? ` por ${nc.usada_por}` : ""}</div>}
             {nc.nro_sistema && <div className="text-xs">N° en el sistema: {nc.nro_sistema}</div>}
             <div className="flex flex-wrap gap-2">
               {nc.foto && <Button size="sm" variant="outline" onClick={() => verFoto(nc.foto)}>Ver foto</Button>}
-              {puedeGestionar && nc.estado === "pendiente" && <Button size="sm" onClick={() => autorizar(nc.id)}>Autorizar</Button>}
               {puedeGestionar && nc.estado !== "usada" && <Button size="sm" variant="outline" onClick={() => marcarUsada(nc.id)}>Marcar como usada</Button>}
             </div>
           </CardContent>

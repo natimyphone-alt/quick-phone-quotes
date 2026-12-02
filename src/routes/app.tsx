@@ -4,7 +4,9 @@ import { useAuth } from "@/hooks/use-auth";
 import { puedeVer } from "@/lib/permisos";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning } from "lucide-react";
+import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning, ShoppingBasket } from "lucide-react";
+import { BotonNotificaciones } from "@/components/BotonNotificaciones";
+import { refrescarPush, desactivarPush } from "@/lib/push";
 
 export const Route = createFileRoute("/app")({
   ssr: false,
@@ -19,12 +21,17 @@ function AppLayout() {
   useEffect(() => {
     if (!loading && !user) navigate({ to: "/auth" });
   }, [loading, user, navigate]);
+  // Si este aparato ya tiene las notificaciones activas, queda asociado al usuario que entró
+  useEffect(() => {
+    if (user && rol !== null) refrescarPush().catch(() => {});
+  }, [user?.id, rol]);
 
   if (loading || !user) {
     return <div className="min-h-screen flex items-center justify-center text-muted-foreground">Cargando...</div>;
   }
 
   const logout = async () => {
+    await desactivarPush().catch(() => {});
     await supabase.auth.signOut();
     navigate({ to: "/auth" });
   };
@@ -35,6 +42,7 @@ function AppLayout() {
     ...(puedeVer(rol, "catalogo") ? [{ to: "/app/catalogo", label: "Catálogo", icon: Package }] : []),
     ...(puedeVer(rol, "historial") ? [{ to: "/app/historial", label: "Historial", icon: History }] : []),
     { to: "/app/ordenes", label: "Órdenes", icon: ClipboardList },
+    ...(puedeVer(rol, "insumos") ? [{ to: "/app/insumos", label: "Insumos", icon: ShoppingBasket }] : []),
     ...(isAdmin ? [{ to: "/app/configuracion", label: "Config", icon: Settings }] : []),
   ];
 
@@ -47,6 +55,7 @@ function AppLayout() {
             <span className="font-semibold text-sm hidden sm:inline">MyPhone Hub</span>
           </Link>
           <div className="flex items-center gap-2">
+            <BotonNotificaciones />
             <span className="hidden sm:inline text-sm opacity-90">
               {nombre || user.email} {isAdmin && <span className="ml-1 text-xs bg-white/20 px-2 py-0.5 rounded">Admin</span>}
             </span>
