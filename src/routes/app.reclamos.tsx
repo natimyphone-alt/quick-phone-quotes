@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
-import { Camera, CheckCircle2, Clock, MessageCircle, RefreshCw, Search, Send, X } from "lucide-react";
+import { Camera, CheckCircle2, Clock, MessageCircle, RefreshCw, Search, Send, Trash2, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/app/reclamos")({
@@ -206,7 +206,7 @@ function ReclamosPage() {
             <NuevoCaso puedeElegirLocal={puedeGestionar} onCreado={() => setRecarga(r => r + 1)} irACasos={() => setTab("casos")} />
           </TabsContent>
           <TabsContent value="casos">
-            <ListaCasos puedeGestionar={puedeGestionar} recarga={recarga} />
+            <ListaCasos puedeGestionar={puedeGestionar} esAdmin={loginAdmin} recarga={recarga} />
           </TabsContent>
           <TabsContent value="nc">
             <NotasCredito puedeGestionar={puedeGestionar} recarga={recarga} />
@@ -1031,7 +1031,7 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
 // ------------------------------------------------------------------
 // 2. Lista de casos
 // ------------------------------------------------------------------
-function ListaCasos({ puedeGestionar, recarga }: { puedeGestionar: boolean; recarga: number }) {
+function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: boolean; esAdmin?: boolean; recarga: number }) {
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [verResueltos, setVerResueltos] = useState(false);
@@ -1113,7 +1113,7 @@ function ListaCasos({ puedeGestionar, recarga }: { puedeGestionar: boolean; reca
       }
 
       {abierto && (
-        <DetalleCaso caso={abierto} puedeGestionar={puedeGestionar} onClose={() => { setAbierto(null); load(); }} onGuardado={load} />
+        <DetalleCaso caso={abierto} puedeGestionar={puedeGestionar} esAdmin={esAdmin} onClose={() => { setAbierto(null); load(); }} onGuardado={load} />
       )}
     </div>
   );
@@ -1130,7 +1130,7 @@ function estaAtrasado(r: any) {
 // ------------------------------------------------------------------
 // 3. Detalle de un caso
 // ------------------------------------------------------------------
-function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }: { caso: any; puedeGestionar: boolean; onClose: () => void; onGuardado: () => void }) {
+function DetalleCaso({ caso: casoInicial, puedeGestionar, esAdmin, onClose, onGuardado }: { caso: any; puedeGestionar: boolean; esAdmin?: boolean; onClose: () => void; onGuardado: () => void }) {
   const { nombre } = useSesion();
   const [caso, setCaso] = useState<any>(casoInicial);
   const [eventos, setEventos] = useState<any[]>([]);
@@ -1389,6 +1389,17 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, onClose, onGuardado }:
               <Button size="icon" onClick={comentar}><Send className="w-4 h-4" /></Button>
             </div>
           </div>
+          {esAdmin && (
+            <div className="border-t pt-3 flex justify-end">
+              <Button variant="destructive" size="sm" onClick={async () => {
+                if (!confirm(`¿Estás seguro/a de que querés borrar el caso ${caso.numero}?\n\nSe borra con todo su historial (y la nota de crédito que haya generado, si no se usó). No se puede deshacer.`)) return;
+                const { error } = await db.rpc("reclamos_borrar", { p_id: caso.id });
+                if (error) return toast.error(error.message);
+                toast.success(`Caso ${caso.numero} borrado`);
+                onClose();
+              }}><Trash2 className="w-4 h-4 mr-1" />Borrar caso</Button>
+            </div>
+          )}
         </div>
       </DialogContent>
       {verResumen && (

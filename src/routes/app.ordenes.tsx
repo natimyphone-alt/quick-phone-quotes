@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
-import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, X } from "lucide-react";
+import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/app/ordenes")({
@@ -215,7 +215,7 @@ const CLAVE_VENDEDOR = "pendientes_vendedor";
 const leerVendedor = () => { try { return localStorage.getItem(CLAVE_VENDEDOR) || ""; } catch { return ""; } };
 const guardarVendedor = (v: string) => { try { localStorage.setItem(CLAVE_VENDEDOR, v); } catch { /* sin almacenamiento */ } };
 
-type Ses = { gestor: boolean; sucursalId?: string; nombre: string };
+type Ses = { gestor: boolean; sucursalId?: string; nombre: string; esAdmin?: boolean };
 
 function OrdenesPage() {
   const { user, isAdmin, nombre, sucursalId } = useAuth();
@@ -237,7 +237,7 @@ function OrdenesPage() {
   if (!gestor && !sucursalId) return <p className="text-destructive py-8 text-center">Este usuario no tiene un local asignado.</p>;
 
   const ses: Ses = gestor
-    ? { gestor, nombre: nombre || "Encargado" }
+    ? { gestor, esAdmin, nombre: nombre || "Encargado" }
     : { gestor, sucursalId: String(sucursalId), nombre: vendedor || nombre || "Vendedor" };
   const recargar = () => setRecarga(r => r + 1);
 
@@ -900,6 +900,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
             <h3 className="font-semibold mt-2">Historial</h3>
             {eventos.map(e => <div key={e.id} className="text-xs text-muted-foreground">{fecha(e.created_at)} · {e.autor}: {e.texto}</div>)}
           </div>
+          {ses.esAdmin && <BotonBorrar texto={`la orden ${o.numero}`} rpc="ordenes_borrar" id={o.id} onBorrado={() => { onClose(); onCambio(); }} />}
         </div>
       </DialogContent>
     </Dialog>
@@ -1417,6 +1418,25 @@ function LiquidacionesAdmin() {
       </div>
       {lista.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay liquidaciones enviadas.</p>}
       {lista.map(l => <TarjetaLiquidacion key={l.id} l={l} admin onCambio={() => setR(x => x + 1)} />)}
+    </div>
+  );
+}
+
+// Solo administradores: borrar (con advertencia)
+function BotonBorrar({ texto, rpc, id, onBorrado }: { texto: string; rpc: string; id: number; onBorrado: () => void }) {
+  const [g, setG] = useState(false);
+  const borrar = async () => {
+    if (!confirm(`¿Estás seguro/a de que querés borrar ${texto}?\n\nSe borra con todo su historial y no se puede deshacer.`)) return;
+    setG(true);
+    const { error } = await db.rpc(rpc, { p_id: id });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Borrado");
+    onBorrado();
+  };
+  return (
+    <div className="border-t pt-3 flex justify-end">
+      <Button variant="destructive" size="sm" disabled={g} onClick={borrar}><Trash2 className="w-4 h-4 mr-1" />{g ? "Borrando..." : `Borrar ${texto}`}</Button>
     </div>
   );
 }
