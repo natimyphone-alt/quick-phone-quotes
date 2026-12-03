@@ -232,6 +232,7 @@ function OrdenesPage() {
 
   if (rol === null) return <p className="text-muted-foreground">Cargando...</p>;
   const gestor = isAdmin || rol === "administrador" || rol === "encargado";
+  const esAdmin = isAdmin || rol === "administrador";
   if (rol === "tecnico") return <PantallaTecnico />;
   if (!gestor && !sucursalId) return <p className="text-destructive py-8 text-center">Este usuario no tiene un local asignado.</p>;
 
@@ -255,18 +256,20 @@ function OrdenesPage() {
         )}
       </div>
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="grid w-full h-auto gap-1 grid-cols-3 sm:grid-cols-5">
+        <TabsList className={`grid w-full h-auto gap-1 grid-cols-3 ${esAdmin ? "sm:grid-cols-6" : "sm:grid-cols-5"}`}>
           <TabsTrigger value="nueva">Nueva</TabsTrigger>
           <TabsTrigger value="en_taller">En taller</TabsTrigger>
           <TabsTrigger value="terminada">Terminadas</TabsTrigger>
           <TabsTrigger value="entregada">Entregadas</TabsTrigger>
           <TabsTrigger value="repuestos">Repuestos</TabsTrigger>
+          {esAdmin && <TabsTrigger value="liquidaciones">Liquidaciones</TabsTrigger>}
         </TabsList>
         <TabsContent value="nueva"><NuevaOrden ses={ses} onCreada={recargar} /></TabsContent>
         {(["en_taller", "terminada", "entregada"] as const).map(e => (
           <TabsContent key={e} value={e}><ListaOrdenes ses={ses} estado={e} recarga={recarga} onCambio={recargar} /></TabsContent>
         ))}
         <TabsContent value="repuestos"><Repuestos ses={ses} recarga={recarga} onCambio={recargar} /></TabsContent>
+        {esAdmin && <TabsContent value="liquidaciones"><LiquidacionesAdmin /></TabsContent>}
       </Tabs>
     </div>
   );
@@ -728,6 +731,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
   const [o, setO] = useState(orden);
   const [eventos, setEventos] = useState<any[]>([]);
   const [urls, setUrls] = useState<string[]>([]);
+  const [urlsTec, setUrlsTec] = useState<string[]>([]);
   const [modo, setModo] = useState<"" | "confirmar" | "terminar" | "entregar" | "clave">("");
   const [diag, setDiag] = useState(orden.diagnostico || "");
   const [clave, setClave] = useState<any>(null);
@@ -744,6 +748,10 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
     if (!todas.length) return;
     urlsFotos(todas).then(setUrls);
   }, [o.fotos_ingreso, o.fotos_salida]);
+  useEffect(() => {
+    if (!o.fotos_tecnico?.length) return;
+    urlsFotos(o.fotos_tecnico).then(setUrlsTec);
+  }, [o.fotos_tecnico]);
 
   const actualizar = async (cambios: any, ok: string) => {
     const { error } = await db.from("ordenes").update(cambios).eq("id", o.id);
@@ -817,6 +825,15 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
           {urls.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {urls.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" className="w-20 h-20 object-cover rounded-md border" /></a>)}
+            </div>
+          )}
+
+          {urlsTec.length > 0 && (
+            <div className="space-y-1">
+              <div className="font-semibold">Fotos del técnico (cómo quedó)</div>
+              <div className="flex flex-wrap gap-2">
+                {urlsTec.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" className="w-20 h-20 object-cover rounded-md border" /></a>)}
+              </div>
             </div>
           )}
 
@@ -1032,9 +1049,26 @@ function PatronVer({ patron }: { patron: string }) {
   );
 }
 
+// ------------------------------------------------------------------
+// Pantalla del técnico
+// ------------------------------------------------------------------
+const WHATSAPP_LIQUIDACION = "5492984393240"; // Natalia
+const CLAVE_PRECIOS = "liquidacion_precios";
+const leerPrecios = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(CLAVE_PRECIOS) || "{}"); } catch { return {}; } };
+const guardarPrecios = (p: Record<string, string>) => { try { localStorage.setItem(CLAVE_PRECIOS, JSON.stringify(p)); } catch { /* sin almacenamiento */ } };
+const diaLocal = (iso: string) => { const d = new Date(iso); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+function lunesActual() { const h = new Date(); const d = new Date(h.getFullYear(), h.getMonth(), h.getDate()); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
+// Se envía el sábado o el domingo; antes, solo si quedó algo de semanas anteriores
+const puedeEnviarLiquidacion = (pend: any[]) => {
+  const dia = new Date().getDay();
+  return pend.length > 0 && (dia === 6 || dia === 0 || pend.some(p => diaLocal(p.terminado_at) < lunesActual()));
+};
+
 function PantallaTecnico() {
-  const [ver, setVer] = useState<"ingresado" | "repuesto" | "terminado">("ingresado");
+  const [ver, setVer] = useState<"ingresado" | "repuesto" | "terminado" | "liquidacion">("ingresado");
   const [todas, setTodas] = useState<any[]>([]);
+  const [pendLiq, setPendLiq] = useState<any[]>([]);
+  const [buscar, setBuscar] = useState("");
   const [cargando, setCargando] = useState(false);
   const [r, setR] = useState(0);
   useEffect(() => {
@@ -1044,27 +1078,66 @@ function PantallaTecnico() {
       setTodas(data || []);
       setCargando(false);
     });
+    db.rpc("tecnico_liquidacion_pendiente").then(({ data }: any) => setPendLiq(data || []));
   }, [r]);
   const grupo = (o: any) => tecTermino(o.tecnico_estado) ? "terminado" : esperaRepuesto(o) ? "repuesto" : "ingresado";
-  const lista = todas.filter(o => grupo(o) === ver);
-  const cuenta = (g: string) => todas.filter(o => grupo(o) === g).length;
+  const q = buscar.trim().toLowerCase();
+  const lista = todas
+    .filter(o => grupo(o) === ver)
+    .filter(o => ver !== "terminado" || !q || [o.numero, o.equipo_marca, o.equipo_modelo, o.local].join(" ").toLowerCase().includes(q));
+  const cuenta = (g: string) => todas.filter(o => grupo(o) === g && (g !== "terminado" || o.estado === "en_taller")).length;
+  const avisoLiquidacion = puedeEnviarLiquidacion(pendLiq) && ver !== "liquidacion";
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">Taller</h1>
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
+      {avisoLiquidacion && (
+        <button type="button" onClick={() => setVer("liquidacion")}
+          className="w-full rounded-lg border-2 border-primary bg-primary/10 p-3 text-left">
+          <div className="font-semibold">Liquidación de la semana</div>
+          <div className="text-sm">Tenés {pendLiq.length} reparación(es) para liquidar. Tocá acá para cargar los precios y enviarla.</div>
+        </button>
+      )}
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
-        <TabsList className="grid w-full h-auto gap-1 grid-cols-1 sm:grid-cols-3">
+        <TabsList className="grid w-full h-auto gap-1 grid-cols-2 sm:grid-cols-4">
           <TabsTrigger value="ingresado">Ingresado ({cuenta("ingresado")})</TabsTrigger>
           <TabsTrigger value="repuesto">Esperando repuesto ({cuenta("repuesto")})</TabsTrigger>
-          <TabsTrigger value="terminado">Terminado ({cuenta("terminado")})</TabsTrigger>
+          <TabsTrigger value="terminado">Terminados</TabsTrigger>
+          <TabsTrigger value="liquidacion">Liquidación</TabsTrigger>
         </TabsList>
       </Tabs>
-      {ver === "terminado" && <p className="text-sm text-muted-foreground">Estas órdenes las revisa el local y las pasa a Terminadas.</p>}
-      {cargando && <p className="text-sm text-muted-foreground">Cargando...</p>}
-      {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
-      {lista.map(o => <OrdenTecnico key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
+      {ver === "liquidacion" ? <LiquidacionTecnico onCambio={() => setR(x => x + 1)} /> : (
+        <>
+          {ver === "terminado" && (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">Tu historial de reparaciones terminadas. Las que siguen en el taller las revisa el local.</p>
+              <div className="relative max-w-sm">
+                <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" />
+                <Input className="pl-8" placeholder="Buscar por N° de orden o equipo" value={buscar} onChange={e => setBuscar(e.target.value)} />
+              </div>
+            </div>
+          )}
+          {cargando && <p className="text-sm text-muted-foreground">Cargando...</p>}
+          {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
+          {lista.map(o => <OrdenTecnico key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
+        </>
+      )}
+    </div>
+  );
+}
+
+function FotosTecnico({ rutas }: { rutas: string[] }) {
+  const [urls, setUrls] = useState<string[] | null>(null);
+  if (!rutas?.length) return null;
+  if (urls === null) {
+    return <Button size="sm" variant="outline" onClick={() => { setUrls([]); urlsFotos(rutas).then(setUrls); }}><Camera className="w-4 h-4 mr-1" />Ver fotos ({rutas.length})</Button>;
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      {urls.length === 0 && <span className="text-xs text-muted-foreground">Cargando fotos...</span>}
+      {urls.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" className="w-20 h-20 object-cover rounded-md border" /></a>)}
     </div>
   );
 }
@@ -1072,15 +1145,34 @@ function PantallaTecnico() {
 function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
   const [diag, setDiag] = useState<string>(o.diagnostico || "");
   const [g, setG] = useState(false);
+  const [terminando, setTerminando] = useState(false);
+  const [fotos, setFotos] = useState<File[]>([]);
   const terminada = tecTermino(o.tecnico_estado);
-  const enviar = async (estado: string | null, ok: string) => {
-    if (estado && !diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar");
+  const enTaller = o.estado === "en_taller";
+  const enviar = async (estado: string | null, ok: string, rutas: string[] | null = null) => {
+    if (estado && estado !== "ingresado" && !diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar");
     setG(true);
-    const { error } = await db.rpc("tecnico_actualizar", { p_id: o.id, p_estado: estado, p_diagnostico: diag });
+    const { error } = await db.rpc("tecnico_actualizar", { p_id: o.id, p_estado: estado, p_diagnostico: diag, p_fotos: rutas });
     setG(false);
     if (error) return toast.error(error.message);
     toast.success(ok);
     onCambio();
+  };
+  const terminar = async () => {
+    if (!diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar");
+    if (fotos.length === 0) return toast.error("Subí al menos una foto de cómo quedó el equipo");
+    setG(true);
+    try {
+      const rutas: string[] = [];
+      for (let i = 0; i < fotos.length; i++) {
+        rutas.push(await subirFoto(await comprimirImagen(fotos[i]), `ordenes/${o.id}/tecnico-${Date.now()}-${i}.jpg`));
+      }
+      setG(false);
+      await enviar("terminado", "Terminado: el local la revisa", rutas);
+    } catch (e: any) {
+      setG(false);
+      toast.error(e?.message || String(e));
+    }
   };
   const llego = async () => {
     setG(true);
@@ -1097,46 +1189,235 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
           <span className="text-xl font-bold">{o.numero}</span>
           <Badge variant="outline">{o.local}</Badge>
           <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
-          {o.tipo_ingreso === "diagnostico" && !o.confirmada && <Badge variant="outline">Sin confirmar por el cliente</Badge>}
+          {o.tipo_ingreso === "diagnostico" && !o.confirmada && !terminada && <Badge variant="outline">Sin confirmar por el cliente</Badge>}
           {terminada && <Badge className={o.tecnico_estado === "terminado" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{tecTexto(o.tecnico_estado)}</Badge>}
+          {terminada && <Badge variant="outline">{enTaller ? "Esperando revisión del local" : o.estado === "terminada" ? "Revisada por el local" : "Entregada"}</Badge>}
+          {o.liquidada && <Badge variant="outline">Liquidada</Badge>}
         </div>
         <div className="text-lg font-semibold">{o.equipo_tipo} {[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")}</div>
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 text-sm">
           <div className="space-y-1">
             <div><b>Falla:</b> {o.falla}</div>
             {o.repuesto_desc && <div><b>Trabajo:</b> {o.repuesto_desc}{o.calidad ? ` · ${o.calidad}` : ""}</div>}
-            {(checklistTexto(o.ingreso_checklist) || o.ingreso) && <div><b>Cómo ingresó:</b> {[checklistTexto(o.ingreso_checklist), o.ingreso].filter(Boolean).join(". ")}</div>}
-            {o.accesorios && <div><b>Accesorios:</b> {o.accesorios}</div>}
+            {!terminada && (checklistTexto(o.ingreso_checklist) || o.ingreso) && <div><b>Cómo ingresó:</b> {[checklistTexto(o.ingreso_checklist), o.ingreso].filter(Boolean).join(". ")}</div>}
+            {!terminada && o.accesorios && <div><b>Accesorios:</b> {o.accesorios}</div>}
             {o.equipo_serie && <div><b>N° serie:</b> {o.equipo_serie}</div>}
-            <div className="text-xs text-muted-foreground">Recibida {fecha(o.tecnico_asignada_at)}</div>
+            <div className="text-xs text-muted-foreground">
+              Recibida {fecha(o.tecnico_asignada_at)}{o.tecnico_terminado_at ? ` · terminada ${fecha(o.tecnico_terminado_at)}` : ""}
+            </div>
           </div>
-          <div className="rounded-md border p-2 space-y-1 min-w-36">
-            <div className="text-xs font-semibold flex items-center gap-1"><KeyRound className="w-3 h-3" />Clave</div>
-            {!o.pin && !o.patron && <div className="text-sm text-muted-foreground">Sin cargar</div>}
-            {o.pin && <div className="text-lg font-mono font-bold">{o.pin}</div>}
-            {o.patron && <PatronVer patron={o.patron} />}
-          </div>
+          {enTaller && (
+            <div className="rounded-md border p-2 space-y-1 min-w-36">
+              <div className="text-xs font-semibold flex items-center gap-1"><KeyRound className="w-3 h-3" />Clave</div>
+              {!o.pin && !o.patron && <div className="text-sm text-muted-foreground">Sin cargar</div>}
+              {o.pin && <div className="text-lg font-mono font-bold">{o.pin}</div>}
+              {o.patron && <PatronVer patron={o.patron} />}
+            </div>
+          )}
         </div>
-        {o.repuesto_estado && <Recorrido o={o} />}
-        {esperaRepuesto(o) && (
+        {!terminada && o.repuesto_estado && <Recorrido o={o} />}
+        {!terminada && esperaRepuesto(o) && (
           <Button onClick={llego} disabled={g} className="w-full h-12 text-base" variant="secondary">
             <CheckCircle2 className="w-5 h-5 mr-2" />Llegó el repuesto
           </Button>
         )}
-        <F label="Diagnóstico (qué tiene y qué se le hizo)">
-          <Textarea rows={3} value={diag} onChange={e => setDiag(e.target.value)} disabled={terminada} />
-        </F>
-        {!terminada ? (
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={g || diag === (o.diagnostico || "")} onClick={() => enviar(null, "Diagnóstico guardado")}>Guardar diagnóstico</Button>
-            <Button disabled={g} onClick={() => enviar("terminado", "Terminado: el local la revisa")}>Terminado</Button>
-            <Button disabled={g} variant="destructive" onClick={() => enviar("sin_solucion", "Marcada sin solución")}>Sin solución</Button>
-          </div>
+        {terminada ? (
+          <>
+            {o.diagnostico && <div className="text-sm"><b>Diagnóstico:</b> {o.diagnostico}</div>}
+            <FotosTecnico rutas={o.fotos_tecnico || []} />
+            {enTaller && !o.liquidada && (
+              <Button size="sm" variant="ghost" disabled={g} onClick={() => enviar("ingresado", "Volvió a Ingresado")}>Volver a Ingresado</Button>
+            )}
+          </>
         ) : (
-          <Button size="sm" variant="ghost" disabled={g} onClick={() => enviar("ingresado", "Volvió a Ingresado")}>Volver a Ingresado</Button>
+          <>
+            <F label="Diagnóstico (qué tiene y qué se le hizo)">
+              <Textarea rows={3} value={diag} onChange={e => setDiag(e.target.value)} />
+            </F>
+            {terminando ? (
+              <div className="rounded-md border-2 border-success p-3 space-y-3">
+                <div className="font-semibold">Fotos de cómo quedó el equipo (al menos 1)</div>
+                <Fotos fotos={fotos} setFotos={setFotos} texto="Sacar o elegir fotos" />
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={g} onClick={terminar}>{g ? "Subiendo..." : "Confirmar terminado"}</Button>
+                  <Button variant="ghost" disabled={g} onClick={() => { setTerminando(false); setFotos([]); }}>Cancelar</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={g || diag === (o.diagnostico || "")} onClick={() => enviar(null, "Diagnóstico guardado")}>Guardar diagnóstico</Button>
+                <Button disabled={g} onClick={() => { if (!diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar"); setTerminando(true); }}>Terminado</Button>
+                <Button disabled={g} variant="destructive" onClick={() => enviar("sin_solucion", "Marcada sin solución")}>Sin solución</Button>
+              </div>
+            )}
+          </>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+// El técnico carga el precio de su mano de obra y envía la liquidación
+function LiquidacionTecnico({ onCambio }: { onCambio: () => void }) {
+  const [pend, setPend] = useState<any[] | null>(null);
+  const [enviadas, setEnviadas] = useState<any[]>([]);
+  const [precios, setPrecios] = useState<Record<string, string>>(() => leerPrecios());
+  const [enviando, setEnviando] = useState(false);
+  const [r, setR] = useState(0);
+  useEffect(() => {
+    db.rpc("tecnico_liquidacion_pendiente").then(({ data, error }: any) => { if (error) toast.error(error.message); setPend(data || []); });
+    db.rpc("tecnico_liquidaciones_lista").then(({ data }: any) => setEnviadas(data || []));
+  }, [r]);
+  const cambiar = (id: number, v: string) => {
+    const nuevo = { ...precios, [id]: v.replace(/[^\d]/g, "") };
+    setPrecios(nuevo); guardarPrecios(nuevo);
+  };
+  const lista = pend || [];
+  const total = lista.reduce((s, p) => s + (Number(precios[p.orden_id]) || 0), 0);
+  const puede = puedeEnviarLiquidacion(lista);
+  const faltan = lista.filter(p => !(Number(precios[p.orden_id]) > 0)).length;
+
+  const enviar = async () => {
+    if (faltan) return toast.error("Poné el precio de todas las reparaciones");
+    if (!confirm(`¿Enviar la liquidación por ${plata(total)}? Una vez enviada no se puede modificar.`)) return;
+    // La ventana de WhatsApp se abre ya (si se abre después, el celular la bloquea)
+    const ventana = window.open("", "_blank");
+    setEnviando(true);
+    const { data, error } = await db.rpc("tecnico_enviar_liquidacion", {
+      p_items: lista.map(p => ({ orden_id: p.orden_id, precio: Number(precios[p.orden_id]) })),
+    });
+    setEnviando(false);
+    if (error) { ventana?.close(); return toast.error(error.message); }
+    const desde = fechaCorta(lista[0].terminado_at), hasta = fechaCorta(lista[lista.length - 1].terminado_at);
+    const texto = `*Liquidación del técnico* (${desde === hasta ? desde : `del ${desde} al ${hasta}`})\n\n` +
+      lista.map(p => `Orden ${p.numero} · ${p.equipo} · ${plata(precios[p.orden_id])}`).join("\n") +
+      `\n\n*Total: ${plata(data?.total ?? total)}* (${lista.length} reparación${lista.length === 1 ? "" : "es"})`;
+    const url = `https://wa.me/${WHATSAPP_LIQUIDACION}?text=${encodeURIComponent(texto)}`;
+    if (ventana) ventana.location.href = url; else window.location.href = url;
+    toast.success("Liquidación enviada");
+    setPrecios({}); guardarPrecios({});
+    setR(x => x + 1); onCambio();
+  };
+
+  if (pend === null) return <p className="text-sm text-muted-foreground">Cargando...</p>;
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-lg">Para liquidar</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          {lista.length === 0 ? <p className="text-sm text-muted-foreground">No hay reparaciones terminadas para liquidar.</p> : (
+            <>
+              <p className="text-sm text-muted-foreground">Poné el precio de tu mano de obra en cada reparación. Se guarda en este aparato hasta que la envíes.</p>
+              <div className="rounded-md border divide-y">
+                {lista.map(p => (
+                  <div key={p.orden_id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                    <div className="flex-1 min-w-40">
+                      <div className="font-semibold">Orden {p.numero}</div>
+                      <div className="text-muted-foreground">{p.equipo} · {p.local} · {fechaCorta(p.terminado_at)}</div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span>$</span>
+                      <Input inputMode="numeric" className="w-28 text-right" value={precios[p.orden_id] || ""} onChange={e => cambiar(p.orden_id, e.target.value)} placeholder="0" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-between text-lg font-bold px-1"><span>Total</span><span>{plata(total)}</span></div>
+              <Button className="w-full h-11 text-base" disabled={!puede || enviando} onClick={enviar}>
+                <MessageCircle className="w-4 h-4 mr-1" />{enviando ? "Enviando..." : puede ? "Enviar a Natalia" : "Se envía el sábado"}
+              </Button>
+              {!puede && <p className="text-xs text-center text-muted-foreground">Podés ir cargando los precios durante la semana.</p>}
+            </>
+          )}
+        </CardContent>
+      </Card>
+      {enviadas.length > 0 && <h2 className="text-lg font-semibold">Enviadas</h2>}
+      {enviadas.map(l => <TarjetaLiquidacion key={l.id} l={l} />)}
+    </div>
+  );
+}
+
+// Una liquidación enviada (el administrador puede corregir precios y marcarla pagada)
+function TarjetaLiquidacion({ l, admin, onCambio }: { l: any; admin?: boolean; onCambio?: () => void }) {
+  const [ver, setVer] = useState(false);
+  const [editando, setEditando] = useState<{ id: number; v: string } | null>(null);
+  const guardarPrecio = async () => {
+    if (!editando) return;
+    const { error } = await db.rpc("liquidacion_cambiar_precio", { p_item: editando.id, p_precio: Number(editando.v) });
+    if (error) return toast.error(error.message);
+    toast.success("Precio corregido");
+    setEditando(null); onCambio?.();
+  };
+  const pagada = async (si: boolean) => {
+    if (si && !confirm(`¿Marcar como pagada la liquidación de ${plata(l.total)}?`)) return;
+    const { error } = await db.rpc("liquidacion_marcar_pagada", { p_id: l.id, p_pagada: si });
+    if (error) return toast.error(error.message);
+    onCambio?.();
+  };
+  const desde = fechaCorta(l.desde), hasta = fechaCorta(l.hasta);
+  return (
+    <Card>
+      <CardContent className="p-3 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold">{desde === hasta ? desde : `${desde} al ${hasta}`}</span>
+          <span className="font-bold">{plata(l.total)}</span>
+          {l.pagada
+            ? <Badge className="bg-success text-success-foreground">Pagada {fechaCorta(l.pagada_at)}</Badge>
+            : <Badge className="bg-warning text-warning-foreground">Sin pagar</Badge>}
+          <span className="text-xs text-muted-foreground">Enviada {fecha(l.enviada_at)}{l.tecnico ? ` · ${l.tecnico}` : ""} · {(l.items || []).length} reparación(es)</span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => setVer(v => !v)}>{ver ? "Ocultar detalle" : "Ver detalle"}</Button>
+          {admin && (l.pagada
+            ? <Button size="sm" variant="ghost" onClick={() => pagada(false)}>Deshacer pagada</Button>
+            : <Button size="sm" onClick={() => pagada(true)}>Marcar pagada</Button>)}
+        </div>
+        {ver && (
+          <div className="rounded-md border divide-y text-sm">
+            {(l.items || []).map((i: any) => (
+              <div key={i.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+                <span className="flex-1 min-w-40"><b>{i.numero}</b> · {i.equipo} · {i.local}</span>
+                {editando?.id === i.id ? (
+                  <span className="flex items-center gap-1">
+                    <Input inputMode="numeric" className="w-24 h-8 text-right" autoFocus value={editando?.v ?? ""}
+                      onChange={e => setEditando({ id: i.id, v: e.target.value.replace(/[^\d]/g, "") })} />
+                    <Button size="sm" onClick={guardarPrecio}>Guardar</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditando(null)}><X className="w-4 h-4" /></Button>
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-2">
+                    {i.precio_original != null && <span className="text-xs text-muted-foreground line-through">{plata(i.precio_original)}</span>}
+                    <b>{plata(i.precio)}</b>
+                    {admin && !l.pagada && <Button size="sm" variant="ghost" onClick={() => setEditando({ id: i.id, v: String(Math.round(i.precio)) })}>Corregir</Button>}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// Administradores: liquidaciones del técnico
+function LiquidacionesAdmin() {
+  const [lista, setLista] = useState<any[] | null>(null);
+  const [r, setR] = useState(0);
+  useEffect(() => {
+    db.rpc("tecnico_liquidaciones_lista").then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [r]);
+  if (lista === null) return <p className="text-sm text-muted-foreground">Cargando...</p>;
+  const sinPagar = lista.filter(l => !l.pagada).reduce((s, l) => s + Number(l.total), 0);
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <div className="text-sm">Sin pagar: <b>{plata(sinPagar)}</b></div>
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      {lista.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay liquidaciones enviadas.</p>}
+      {lista.map(l => <TarjetaLiquidacion key={l.id} l={l} admin onCambio={() => setR(x => x + 1)} />)}
+    </div>
   );
 }
 
