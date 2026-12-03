@@ -41,11 +41,12 @@ export async function subirFoto(blob: Blob, ruta: string): Promise<string> {
   return ruta;
 }
 
-// Devuelve direcciones para mostrar las fotos (las vencidas no aparecen)
-export async function urlsFotos(rutas: string[] = []): Promise<string[]> {
+// Devuelve direcciones para mostrar las fotos (las vencidas no aparecen).
+// obtenerToken: para usar otra sesión (por ejemplo, la de un empleado)
+export async function urlsFotos(rutas: string[] = [], obtenerToken: () => Promise<string> = token): Promise<string[]> {
   const deHostinger = rutas.filter(r => r.startsWith("h:"));
   const deSupabase = rutas.filter(r => !r.startsWith("h:"));
-  const t = deHostinger.length ? await token() : "";
+  const t = deHostinger.length ? await obtenerToken() : "";
   const [h, s] = await Promise.all([
     Promise.all(deHostinger.map(async r => {
       try {

@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
-import { Smartphone } from "lucide-react";
+import { Smartphone, Users } from "lucide-react";
 
 export const Route = createFileRoute("/auth")({
   ssr: false,
@@ -78,6 +78,11 @@ function AuthPage() {
             </Button>
             <p className="text-xs text-muted-foreground text-center">Si no tenés usuario, pedíselo a un administrador.</p>
           </form>
+          <div className="mt-5 border-t pt-4">
+            <Button type="button" variant="outline" className="w-full h-11 text-base" onClick={() => navigate({ to: "/equipo" })}>
+              <Users className="w-4 h-4 mr-2" />Empleados
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>

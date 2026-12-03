@@ -4,7 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { puedeVer } from "@/lib/permisos";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning, ShoppingBasket } from "lucide-react";
+import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning, ShoppingBasket, Users } from "lucide-react";
 import { BotonNotificaciones } from "@/components/BotonNotificaciones";
 import { refrescarPush, desactivarPush } from "@/lib/push";
 
@@ -43,6 +43,10 @@ function AppLayout() {
     ...(puedeVer(rol, "historial") ? [{ to: "/app/historial", label: "Historial", icon: History }] : []),
     { to: "/app/ordenes", label: "Órdenes", icon: ClipboardList },
     ...(puedeVer(rol, "insumos") ? [{ to: "/app/insumos", label: "Insumos", icon: ShoppingBasket }] : []),
+    // Organización institucional: los admins la administran; los demás abren el ingreso de empleados
+    isAdmin
+      ? { to: "/app/organizacion", label: "Organización", icon: Users }
+      : { to: "/equipo", label: "Empleados", icon: Users },
     ...(isAdmin ? [{ to: "/app/configuracion", label: "Config", icon: Settings }] : []),
   ];
 
@@ -71,13 +75,13 @@ function AppLayout() {
       </main>
 
       <nav className="fixed bottom-0 inset-x-0 bg-card border-t shadow-lg sm:hidden z-30">
-        <div className="grid grid-cols-5 max-w-md mx-auto">
-          {navItems.slice(0, 5).map(item => {
+        <div className="flex overflow-x-auto max-w-md mx-auto">
+          {navItems.map(item => {
             const Icon = item.icon;
             const active = item.exact ? pathname === item.to : pathname.startsWith(item.to);
             return (
               <Link key={item.to} to={item.to}
-                className={`flex flex-col items-center py-2 text-xs ${active ? "text-primary font-medium" : "text-muted-foreground"}`}>
+                className={`flex-1 min-w-[68px] flex flex-col items-center py-2 text-xs ${active ? "text-primary font-medium" : "text-muted-foreground"}`}>
                 <Icon className="w-5 h-5 mb-0.5" />
                 {item.label}
               </Link>
