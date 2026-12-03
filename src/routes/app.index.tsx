@@ -26,9 +26,11 @@ function Home() {
     { to: "/app/catalogo", title: "Catalogo de Repuestos", desc: "Proveedores, precios, calidad", icon: Package, color: "from-accent to-primary" },
     { to: "/app/historial", title: "Historial", desc: "Buscar presupuestos", icon: History, color: "from-primary to-primary" },
     ].filter(t => puedeVer(rol, SECCION[t.to])),
-    isAdmin
-      ? { to: "/app/organizacion", title: "Organización institucional", desc: "Comunicados, horarios, reglamento y empleados", icon: Users, color: "from-primary to-accent" }
-      : { to: "/equipo", title: "Empleados", desc: "Comunicados, horarios, reglamento y protocolo", icon: Users, color: "from-primary to-accent" },
+    // El técnico solo ve Órdenes
+    ...(isAdmin
+      ? [{ to: "/app/organizacion", title: "Organización institucional", desc: "Comunicados, horarios, reglamento y empleados", icon: Users, color: "from-primary to-accent" }]
+      : rol === "tecnico" ? []
+      : [{ to: "/equipo", title: "Empleados", desc: "Comunicados, horarios, reglamento y protocolo", icon: Users, color: "from-primary to-accent" }]),
     ...(isAdmin ? [
       { to: "/app/configuracion", title: "Configuracion", desc: "Usuarios, sucursales, precios, mano de obra", icon: Settings, color: "from-primary to-accent" },
     ] : []),

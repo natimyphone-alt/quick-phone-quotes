@@ -44,9 +44,11 @@ function AppLayout() {
     { to: "/app/ordenes", label: "Órdenes", icon: ClipboardList },
     ...(puedeVer(rol, "insumos") ? [{ to: "/app/insumos", label: "Insumos", icon: ShoppingBasket }] : []),
     // Organización institucional: los admins la administran; los demás abren el ingreso de empleados
-    isAdmin
-      ? { to: "/app/organizacion", label: "Organización", icon: Users }
-      : { to: "/equipo", label: "Empleados", icon: Users },
+    // (el técnico solo ve Órdenes)
+    ...(isAdmin
+      ? [{ to: "/app/organizacion", label: "Organización", icon: Users }]
+      : rol === "tecnico" ? []
+      : [{ to: "/equipo", label: "Empleados", icon: Users }]),
     ...(isAdmin ? [{ to: "/app/configuracion", label: "Config", icon: Settings }] : []),
   ];
 
