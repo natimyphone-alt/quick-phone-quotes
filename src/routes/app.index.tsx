@@ -24,22 +24,26 @@ function Home() {
     (supabase as any).rpc("avisos_sin_leer").then(({ data }: any) => setSinLeer(Number(data) || 0));
   }, [rol]);
 
+  // Organización institucional: los admins la administran; los locales entran como empleados; el técnico no la ve
+  const org = isAdmin
+    ? [{ to: "/app/organizacion", title: "Organización institucional", desc: "Comunicados, horarios, reglamento y empleados", icon: Users, color: "from-primary to-accent" }]
+    : rol === "tecnico" ? []
+    : [{ to: "/equipo", title: "Empleados", desc: "Comunicados, horarios, reglamento y protocolo", icon: Users, color: "from-primary to-accent" }];
+  const ver = (t: { to: string }) => puedeVer(rol, SECCION[t.to]);
   const tiles = [
-    // Administración: avisos a los locales y promos de tarjetas (primero; no la ve el técnico)
+    // Administración primero (no la ve el técnico)
     ...(rol && rol !== "tecnico" ? [{ to: "/app/administracion", title: "Administración", desc: "Avisos a los locales y promos de tarjetas", icon: Megaphone, color: "from-accent to-primary" }] : []),
     ...[
-    { to: "/app/reclamos", title: "Pendientes", desc: "Cambios, reingresos y casos de clientes", icon: MessageSquareWarning, color: "from-accent to-primary" },
-    { to: "/app/ordenes", title: "Órdenes de reparación", desc: "Ingreso, taller, entrega y ticket", icon: ClipboardList, color: "from-primary to-accent" },
-    { to: "/app/illia", title: "Presupuestos", desc: "Reparaciones con repuestos", icon: Wrench, color: "from-primary to-accent" },
-    { to: "/app/insumos", title: "Pedido de insumos", desc: "Limpieza, librería y bolsas", icon: ShoppingBasket, color: "from-accent to-primary" },
-    { to: "/app/catalogo", title: "Catalogo de Repuestos", desc: "Proveedores, precios, calidad", icon: Package, color: "from-accent to-primary" },
-    { to: "/app/historial", title: "Historial", desc: "Buscar presupuestos", icon: History, color: "from-primary to-primary" },
-    ].filter(t => puedeVer(rol, SECCION[t.to])),
-    // El técnico solo ve Órdenes
-    ...(isAdmin
-      ? [{ to: "/app/organizacion", title: "Organización institucional", desc: "Comunicados, horarios, reglamento y empleados", icon: Users, color: "from-primary to-accent" }]
-      : rol === "tecnico" ? []
-      : [{ to: "/equipo", title: "Empleados", desc: "Comunicados, horarios, reglamento y protocolo", icon: Users, color: "from-primary to-accent" }]),
+      { to: "/app/reclamos", title: "Pendientes", desc: "Cambios, reingresos y casos de clientes", icon: MessageSquareWarning, color: "from-accent to-primary" },
+      { to: "/app/ordenes", title: "Órdenes de reparación", desc: "Ingreso, taller, entrega y ticket", icon: ClipboardList, color: "from-primary to-accent" },
+    ].filter(ver),
+    ...org,
+    ...[
+      { to: "/app/illia", title: "Presupuestos", desc: "Reparaciones con repuestos", icon: Wrench, color: "from-primary to-accent" },
+      { to: "/app/insumos", title: "Pedido de insumos", desc: "Limpieza, librería y bolsas", icon: ShoppingBasket, color: "from-accent to-primary" },
+      { to: "/app/catalogo", title: "Catalogo de Repuestos", desc: "Proveedores, precios, calidad", icon: Package, color: "from-accent to-primary" },
+      { to: "/app/historial", title: "Historial", desc: "Buscar presupuestos", icon: History, color: "from-primary to-primary" },
+    ].filter(ver),
     ...(isAdmin ? [
       { to: "/app/configuracion", title: "Configuracion", desc: "Usuarios, sucursales, precios, mano de obra", icon: Settings, color: "from-primary to-accent" },
     ] : []),
