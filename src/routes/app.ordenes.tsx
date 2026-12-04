@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
-import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, Send, Trash2, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/app/ordenes")({
@@ -70,6 +70,23 @@ const TECNICO_ESTADOS: [string, string][] = [
 ];
 const tecTexto = (e?: string | null) => TECNICO_ESTADOS.find(([v]) => v === e)?.[1] ?? "";
 const tecTermino = (e?: string | null) => e === "terminado" || e === "sin_solucion";
+// Tipo de reparación: define a qué taller va la orden
+const AREAS: [string, string, string][] = [
+  ["hard", "HARD", "Va directo a Rigo"],
+  ["soft", "SOFT", "La maneja administración"],
+  ["pc", "PC", "Va directo a Ariel"],
+  ["iphone", "IPHONE", "La maneja administración"],
+];
+const AREA_TXT: Record<string, string> = { hard: "HARD", soft: "SOFT", pc: "PC", iphone: "IPHONE" };
+const AREA_DESTINO: Record<string, string> = { hard: "Enviada a Rigo (técnico)", soft: "Enviada a administración", pc: "Enviada a Ariel (PC)", iphone: "Enviada a administración" };
+// Muestra los links como links (para lo que manda Ariel)
+function ConLinks({ texto }: { texto?: string | null }) {
+  if (!texto) return null;
+  const partes = texto.split(/(https?:\/\/[^\s]+)/g);
+  return <span className="break-words">{partes.map((p, i) => /^https?:\/\//.test(p)
+    ? <a key={i} href={p} target="_blank" rel="noreferrer" className="text-primary underline break-all">{p}</a> : p)}</span>;
+}
+
 const REPUESTO_UI: Record<string, { l: string; c: string }> = {
   a_pedir: { l: "Repuesto a pedir", c: "bg-destructive text-destructive-foreground" },
   pedido: { l: "Repuesto pedido", c: "bg-warning text-warning-foreground" },
@@ -233,7 +250,7 @@ function OrdenesPage() {
   if (rol === null) return <p className="text-muted-foreground">Cargando...</p>;
   const gestor = isAdmin || rol === "administrador" || rol === "encargado";
   const esAdmin = isAdmin || rol === "administrador";
-  if (rol === "tecnico") return <PantallaTecnico />;
+  if (rol === "tecnico") return <TallerSegunArea />;
   if (!gestor && !sucursalId) return <p className="text-destructive py-8 text-center">Este usuario no tiene un local asignado.</p>;
 
   const ses: Ses = gestor
@@ -256,12 +273,14 @@ function OrdenesPage() {
         )}
       </div>
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className={`grid w-full h-auto gap-1 grid-cols-3 ${esAdmin ? "sm:grid-cols-6" : "sm:grid-cols-5"}`}>
+        <TabsList className={`grid w-full h-auto gap-1 grid-cols-3 ${esAdmin ? "sm:grid-cols-4" : "sm:grid-cols-5"}`}>
           <TabsTrigger value="nueva">Nueva</TabsTrigger>
           <TabsTrigger value="en_taller">En taller</TabsTrigger>
           <TabsTrigger value="terminada">Terminadas</TabsTrigger>
           <TabsTrigger value="entregada">Entregadas</TabsTrigger>
           <TabsTrigger value="repuestos">Repuestos</TabsTrigger>
+          {esAdmin && <TabsTrigger value="mi_taller">Mi taller (SOFT/IPHONE)</TabsTrigger>}
+          {esAdmin && <TabsTrigger value="pc">PC (Ariel)</TabsTrigger>}
           {esAdmin && <TabsTrigger value="liquidaciones">Liquidaciones</TabsTrigger>}
         </TabsList>
         <TabsContent value="nueva"><NuevaOrden ses={ses} onCreada={recargar} /></TabsContent>
@@ -269,6 +288,8 @@ function OrdenesPage() {
           <TabsContent key={e} value={e}><ListaOrdenes ses={ses} estado={e} recarga={recarga} onCambio={recargar} /></TabsContent>
         ))}
         <TabsContent value="repuestos"><Repuestos ses={ses} recarga={recarga} onCambio={recargar} /></TabsContent>
+        {esAdmin && <TabsContent value="mi_taller"><PantallaTecnico admin /></TabsContent>}
+        {esAdmin && <TabsContent value="pc"><PCAdmin /></TabsContent>}
         {esAdmin && <TabsContent value="liquidaciones"><LiquidacionesAdmin /></TabsContent>}
       </Tabs>
     </div>
@@ -370,7 +391,7 @@ const VACIO = {
   cliente_nombre: "", cliente_telefono: "", cliente_direccion: "",
   equipo_tipo: "Celular", equipo_marca: "", equipo_modelo: "", equipo_serie: "",
   falla: "", ingreso_estado: "", accesorios: "",
-  tipo_ingreso: "diagnostico", presupuesto: "", repuesto_desc: "", calidad: "", sena: "", sena_forma_pago: "",
+  area: "", tipo_ingreso: "diagnostico", presupuesto: "", repuesto_desc: "", calidad: "", sena: "", sena_forma_pago: "",
 };
 
 function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
@@ -408,6 +429,7 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
     if (vacio(f.equipo_marca)) falta.push("marca");
     if (vacio(f.equipo_modelo)) falta.push("modelo");
     if (vacio(f.falla)) falta.push("falla");
+    if (!f.area) falta.push("tipo de reparación (HARD, SOFT, PC o IPHONE)");
     if (fotos.length === 0) falta.push("al menos una foto de ingreso");
     if (esRep) {
       if (aNumero(f.presupuesto) == null) falta.push("presupuesto");
@@ -461,6 +483,7 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
         <CardContent className="p-6 space-y-4">
           <p className="text-2xl font-bold flex items-center gap-2"><CheckCircle2 className="w-6 h-6 text-success" />Orden {creada.numero}</p>
           <p>{creada.cliente_nombre} · {equipoDe(creada)}</p>
+          {creada.area && <Badge variant="outline" className="text-sm">{AREA_TXT[creada.area]} · {AREA_DESTINO[creada.area]}</Badge>}
           {creada.repuesto_estado === "a_pedir" && <Badge className={REPUESTO_UI.a_pedir.c}>Pasó a Repuestos a pedir</Badge>}
           <p className="text-sm">Imprimí el ticket, hacé firmar al cliente y dale su copia.</p>
           <div className="flex flex-wrap gap-2">
@@ -517,6 +540,19 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
         <F label="Falla (lo que cuenta el cliente) *" full>
           <Textarea rows={2} value={f.falla} onChange={e => set("falla", e.target.value)} />
         </F>
+
+        <div className="sm:col-span-2 space-y-1">
+          <Label>Tipo de reparación *</Label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {AREAS.map(([v, l, d]) => (
+              <button key={v} type="button" onClick={() => set("area", v)}
+                className={`rounded-md border-2 p-2 text-left ${f.area === v ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}>
+                <div className="font-bold">{l}</div>
+                <div className={`text-xs ${f.area === v ? "" : "text-muted-foreground"}`}>{d}</div>
+              </button>
+            ))}
+          </div>
+        </div>
 
         <Seccion titulo="Cómo ingresa" />
         <div className="sm:col-span-2 grid grid-cols-2 gap-2">
@@ -579,6 +615,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
   const [locales, setLocales] = useState<Local[]>([]);
   const [texto, setTexto] = useState("");
   const [todos, setTodos] = useState(ses.gestor);
+  const [area, setArea] = useState("");
   const [cargando, setCargando] = useState(false);
   const [abierta, setAbierta] = useState<any>(null);
   const [r, setR] = useState(0);
@@ -589,6 +626,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
     let q = db.from("ordenes").select("*").eq("estado", estado)
       .order(estado === "entregada" ? "entregada_at" : "created_at", { ascending: estado !== "en_taller" ? false : true }).limit(300);
     if (!todos && ses.sucursalId) q = q.eq("sucursal_id", ses.sucursalId);
+    if (area) q = q.eq("area", area);
     const t = limpiar(texto);
     if (t) q = q.or(`numero.ilike.%${t}%,cliente_nombre.ilike.%${t}%,cliente_telefono.ilike.%${t}%,equipo_modelo.ilike.%${t}%,equipo_serie.ilike.%${t}%`);
     q.then(({ data, error }: any) => {
@@ -596,7 +634,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
       setLista(data || []);
       setCargando(false);
     });
-  }, [estado, texto, todos, recarga, r]);
+  }, [estado, texto, todos, area, recarga, r]);
 
   return (
     <div className="space-y-3">
@@ -610,6 +648,11 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
         )}
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
+      <div className="flex flex-wrap gap-1">
+        {[["", "Todas"], ...AREAS.map(([v, l]) => [v, l])].map(([v, l]) => (
+          <Button key={v} size="sm" variant={area === v ? "default" : "outline"} onClick={() => setArea(v)}>{l}</Button>
+        ))}
+      </div>
       {cargando && <p className="text-sm text-muted-foreground">Cargando...</p>}
       {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
       {lista.map(o => (
@@ -617,6 +660,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
           <CardContent className="p-3 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold">{o.numero}</span>
+              {o.area && <Badge className="bg-primary text-primary-foreground">{AREA_TXT[o.area]}</Badge>}
               <span className="text-sm">{equipoDe(o)}</span>
               <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
               {o.repuesto_estado && o.estado === "en_taller" && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
@@ -779,7 +823,8 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
   return (
     <Dialog open onOpenChange={v => !v && onClose()}>
       <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>Orden {o.numero} · {equipoDe(o)}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>Orden {o.numero} · {equipoDe(o)}{o.area ? ` · ${AREA_TXT[o.area]}` : ""}</DialogTitle></DialogHeader>
+        {o.area === "pc" && <PresupuestoPCLocal o={o} onCambio={leer} />}
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap gap-2">
             <Badge>{o.estado === "en_taller" ? "En taller" : o.estado === "terminada" ? "Terminada" : "Entregada"}</Badge>
@@ -867,7 +912,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
             {o.estado === "en_taller" && (
               <>
                 <Button size="sm" variant="outline" onClick={() => setModo("clave")}><KeyRound className="w-4 h-4 mr-1" />{o.tiene_clave ? "Cambiar PIN / patrón" : "Cargar PIN / patrón"}</Button>
-                {!o.tecnico_estado && (
+                {!o.tecnico_estado && !o.area && (
                   <Button size="sm" variant="secondary" onClick={async () => {
                     const { error } = await db.rpc("orden_enviar_tecnico", { p_id: o.id });
                     if (error) return toast.error(error.message);
@@ -1086,7 +1131,7 @@ function alertaTaller(o: any): "" | "amarillo" | "rojo" {
   return h >= 48 ? "rojo" : h >= 24 ? "amarillo" : "";
 }
 
-function PantallaTecnico() {
+function PantallaTecnico({ admin = false }: { admin?: boolean }) {
   const [ver, setVer] = useState<"ingresado" | "repuesto" | "terminado" | "liquidacion">("ingresado");
   const [todas, setTodas] = useState<any[]>([]);
   const [pendLiq, setPendLiq] = useState<any[]>([]);
@@ -1100,7 +1145,7 @@ function PantallaTecnico() {
       setTodas(data || []);
       setCargando(false);
     });
-    db.rpc("tecnico_liquidacion_pendiente").then(({ data }: any) => setPendLiq(data || []));
+    if (!admin) db.rpc("tecnico_liquidacion_pendiente").then(({ data }: any) => setPendLiq(data || []));
   }, [r]);
   const grupo = (o: any) => tecTermino(o.tecnico_estado) ? "terminado" : esperaRepuesto(o) ? "repuesto" : "ingresado";
   const q = buscar.trim().toLowerCase();
@@ -1110,11 +1155,13 @@ function PantallaTecnico() {
     .sort((a, b) => ver === "ingresado" ? peso(a) - peso(b) || String(a.tecnico_asignada_at).localeCompare(String(b.tecnico_asignada_at)) : 0)
     .filter(o => ver !== "terminado" || !q || [o.numero, o.equipo_marca, o.equipo_modelo, o.local].join(" ").toLowerCase().includes(q));
   const cuenta = (g: string) => todas.filter(o => grupo(o) === g && (g !== "terminado" || o.estado === "en_taller")).length;
-  const avisoLiquidacion = puedeEnviarLiquidacion(pendLiq) && ver !== "liquidacion";
+  const avisoLiquidacion = !admin && puedeEnviarLiquidacion(pendLiq) && ver !== "liquidacion";
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">Taller</h1>
+        {admin
+          ? <p className="text-sm text-muted-foreground">Órdenes SOFT e IPHONE: cargá el diagnóstico y marcá Terminado o Sin solución, igual que el técnico.</p>
+          : <h1 className="text-2xl font-bold">Taller</h1>}
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
       {avisoLiquidacion && (
@@ -1125,7 +1172,7 @@ function PantallaTecnico() {
         </button>
       )}
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
-        <TabsList className="grid w-full h-auto gap-1 grid-cols-2 sm:grid-cols-4">
+        <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${admin ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
           <TabsTrigger value="ingresado">
             Ingresado ({cuenta("ingresado")})
             {todas.some(o => alertaTaller(o) === "rojo") ? <span className="ml-1 w-2 h-2 rounded-full bg-destructive inline-block" />
@@ -1133,7 +1180,7 @@ function PantallaTecnico() {
           </TabsTrigger>
           <TabsTrigger value="repuesto">Esperando repuesto ({cuenta("repuesto")})</TabsTrigger>
           <TabsTrigger value="terminado">Terminados</TabsTrigger>
-          <TabsTrigger value="liquidacion">Liquidación</TabsTrigger>
+          {!admin && <TabsTrigger value="liquidacion">Liquidación</TabsTrigger>}
         </TabsList>
       </Tabs>
       {ver === "liquidacion" ? <LiquidacionTecnico onCambio={() => setR(x => x + 1)} /> : (
@@ -1151,6 +1198,285 @@ function PantallaTecnico() {
           {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
           {lista.map(o => <OrdenTecnico key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
         </>
+      )}
+    </div>
+  );
+}
+
+// El técnico entra a su taller según su área (Rigo: HARD · Ariel: PC)
+function TallerSegunArea() {
+  const [area, setArea] = useState<string | null>(null);
+  useEffect(() => { db.rpc("tec_mi_area").then(({ data }: any) => setArea(data || "hard")); }, []);
+  if (area === null) return <p className="text-muted-foreground">Cargando...</p>;
+  return area === "pc" ? <PantallaPC /> : <PantallaTecnico />;
+}
+
+// ------------------------------------------------------------------
+// Taller PC (Ariel)
+// ------------------------------------------------------------------
+function PantallaPC() {
+  const [ver, setVer] = useState<"diagnosticar" | "esperando" | "confirmadas" | "terminados">("diagnosticar");
+  const [todas, setTodas] = useState<any[]>([]);
+  const [buscar, setBuscar] = useState("");
+  const [cargando, setCargando] = useState(false);
+  const [r, setR] = useState(0);
+  useEffect(() => {
+    setCargando(true);
+    db.rpc("pc_mis_ordenes").then(({ data, error }: any) => {
+      if (error) toast.error(error.message);
+      setTodas(data || []);
+      setCargando(false);
+    });
+  }, [r]);
+  const grupo = (o: any) => tecTermino(o.tecnico_estado) ? "terminados" : !o.pc_enviado_at ? "diagnosticar" : !o.pc_respuesta ? "esperando" : "confirmadas";
+  const q = buscar.trim().toLowerCase();
+  const lista = todas.filter(o => grupo(o) === ver)
+    .filter(o => ver !== "terminados" || !q || [o.numero, o.equipo_marca, o.equipo_modelo, o.local].join(" ").toLowerCase().includes(q));
+  const cuenta = (g: string) => todas.filter(o => grupo(o) === g).length;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">Taller PC</h1>
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      <Tabs value={ver} onValueChange={v => setVer(v as any)}>
+        <TabsList className="grid w-full h-auto gap-1 grid-cols-2 sm:grid-cols-4">
+          <TabsTrigger value="diagnosticar">Para diagnosticar ({cuenta("diagnosticar")})</TabsTrigger>
+          <TabsTrigger value="esperando">Esperando cliente ({cuenta("esperando")})</TabsTrigger>
+          <TabsTrigger value="confirmadas">Respondidas ({cuenta("confirmadas")})</TabsTrigger>
+          <TabsTrigger value="terminados">Terminados</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {ver === "terminados" && (
+        <div className="relative max-w-sm">
+          <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" />
+          <Input className="pl-8" placeholder="Buscar por N° de orden o equipo" value={buscar} onChange={e => setBuscar(e.target.value)} />
+        </div>
+      )}
+      {cargando && <p className="text-sm text-muted-foreground">Cargando...</p>}
+      {!cargando && lista.length === 0 && <p className="text-sm text-muted-foreground text-center py-6">No hay órdenes acá.</p>}
+      {lista.map(o => <OrdenPC key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
+    </div>
+  );
+}
+
+function OrdenPC({ o, onCambio }: { o: any; onCambio: () => void }) {
+  const [diag, setDiag] = useState<string>(o.diagnostico || "");
+  const [rep, setRep] = useState<string>(o.pc_repuesto || "");
+  const [mo, setMo] = useState<string>(o.pc_mano_obra != null ? String(Math.round(o.pc_mano_obra)) : "");
+  const [editar, setEditar] = useState(!o.pc_enviado_at);
+  const [g, setG] = useState(false);
+  const terminada = tecTermino(o.tecnico_estado);
+  const enTaller = o.estado === "en_taller";
+  const enviar = async () => {
+    if (!diag.trim()) return toast.error("Escribí el diagnóstico");
+    if (mo === "") return toast.error("Poné el precio de tu mano de obra");
+    setG(true);
+    const { error } = await db.rpc("pc_enviar", { p_id: o.id, p_diagnostico: diag, p_repuesto: rep, p_mano_obra: Number(mo) });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Enviado a administración");
+    onCambio();
+  };
+  const estado = async (e: string, ok: string) => {
+    setG(true);
+    const { error } = await db.rpc("pc_estado", { p_id: o.id, p_estado: e });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success(ok);
+    onCambio();
+  };
+  return (
+    <Card className={o.pc_respuesta === "acepto" && !terminada ? "border-2 border-success" : o.pc_respuesta === "no_acepto" && !terminada ? "border-2 border-destructive" : ""}>
+      <CardContent className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xl font-bold">{o.numero}</span>
+          <Badge variant="outline">{o.local}</Badge>
+          {terminada && <Badge className={o.tecnico_estado === "terminado" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{tecTexto(o.tecnico_estado)}</Badge>}
+          {terminada && <Badge variant="outline">{enTaller ? "Esperando revisión del local" : o.estado === "terminada" ? "Revisada por el local" : "Entregada"}</Badge>}
+        </div>
+        <div className="text-lg font-semibold">{o.equipo_tipo} {[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 text-sm">
+          <div className="space-y-1">
+            <div><b>Falla:</b> {o.falla}</div>
+            {!terminada && (checklistTexto(o.ingreso_checklist) || o.ingreso) && <div><b>Cómo ingresó:</b> {[checklistTexto(o.ingreso_checklist), o.ingreso].filter(Boolean).join(". ")}</div>}
+            {!terminada && o.accesorios && <div><b>Accesorios:</b> {o.accesorios}</div>}
+            {o.equipo_serie && <div><b>N° serie:</b> {o.equipo_serie}</div>}
+            <div className="text-xs text-muted-foreground">Recibida {fecha(o.tecnico_asignada_at)}{o.tecnico_terminado_at ? ` · terminada ${fecha(o.tecnico_terminado_at)}` : ""}</div>
+          </div>
+          {enTaller && (
+            <div className="rounded-md border p-2 space-y-1 min-w-36">
+              <div className="text-xs font-semibold flex items-center gap-1"><KeyRound className="w-3 h-3" />Clave</div>
+              {!o.pin && !o.patron && <div className="text-sm text-muted-foreground">Sin cargar</div>}
+              {o.pin && <div className="text-lg font-mono font-bold">{o.pin}</div>}
+              {o.patron && <PatronVer patron={o.patron} />}
+            </div>
+          )}
+        </div>
+
+        {o.pc_respuesta && (
+          <div className={`rounded-md px-3 py-2 text-sm font-semibold ${o.pc_respuesta === "acepto" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}`}>
+            {o.pc_respuesta === "acepto" ? "✅ El cliente confirmó: seguí con la reparación" : "❌ El cliente no confirmó"} · {fecha(o.pc_respuesta_at)}
+          </div>
+        )}
+
+        {editar && enTaller && !terminada ? (
+          <div className="space-y-3">
+            <F label="Diagnóstico"><Textarea rows={3} value={diag} onChange={e => setDiag(e.target.value)} /></F>
+            <F label="Repuesto a pedir (podés pegar el link de dónde comprarlo)"><Textarea rows={2} value={rep} onChange={e => setRep(e.target.value)} placeholder="Si no lleva repuesto, dejalo vacío" /></F>
+            <F label="Tu mano de obra ($)"><Input inputMode="numeric" className="w-40" value={mo} onChange={e => setMo(e.target.value.replace(/[^\d]/g, ""))} /></F>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={g} onClick={enviar}><Send className="w-4 h-4 mr-1" />{o.pc_enviado_at ? "Volver a enviar" : "Enviar a administración"}</Button>
+              {o.pc_enviado_at && <Button variant="ghost" onClick={() => setEditar(false)}>Cancelar</Button>}
+            </div>
+            {o.pc_enviado_at && <p className="text-xs text-muted-foreground">Si lo volvés a enviar, administración tiene que mandar el presupuesto de nuevo.</p>}
+          </div>
+        ) : (
+          <div className="text-sm space-y-1 rounded-md border p-3">
+            {o.diagnostico && <div><b>Diagnóstico:</b> {o.diagnostico}</div>}
+            {o.pc_repuesto && <div><b>Repuesto:</b> <ConLinks texto={o.pc_repuesto} /></div>}
+            {o.pc_mano_obra != null && <div><b>Tu mano de obra:</b> {plata(o.pc_mano_obra)}</div>}
+            {o.pc_enviado_at && <div className="text-xs text-muted-foreground">Enviado a administración {fecha(o.pc_enviado_at)}{!o.pc_respuesta && " · esperando la respuesta del cliente"}</div>}
+            {enTaller && !terminada && !o.pc_respuesta && <Button size="sm" variant="outline" onClick={() => setEditar(true)}>Corregir y volver a enviar</Button>}
+          </div>
+        )}
+
+        {enTaller && !terminada && o.pc_respuesta && (
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={g} onClick={() => estado("terminado", "Terminado: el local la revisa")}>Terminado</Button>
+            <Button disabled={g} variant="destructive" onClick={() => estado("sin_solucion", "Marcada sin solución")}>Sin solución</Button>
+          </div>
+        )}
+        {enTaller && terminada && (
+          <Button size="sm" variant="ghost" disabled={g} onClick={() => estado("ingresado", "Volvió a tu taller")}>Deshacer</Button>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// Administradores: órdenes de PC (lo que mandó Ariel → presupuesto final al local)
+function PCAdmin() {
+  const [lista, setLista] = useState<any[] | null>(null);
+  const [r, setR] = useState(0);
+  useEffect(() => {
+    db.rpc("pc_admin_lista").then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [r]);
+  if (lista === null) return <p className="text-sm text-muted-foreground">Cargando...</p>;
+  const pendientes = lista.filter(o => o.tecnico_enviado_at && !o.enviado_local_at).length;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm">{pendientes ? <b>{pendientes} presupuesto(s) para mandar al local</b> : "No hay presupuestos pendientes."}</p>
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      {lista.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay órdenes de PC.</p>}
+      {lista.map(o => <PCAdminOrden key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
+    </div>
+  );
+}
+
+function PCAdminOrden({ o, onCambio }: { o: any; onCambio: () => void }) {
+  const [final, setFinal] = useState<string>(o.presupuesto_final != null ? String(Math.round(o.presupuesto_final)) : "");
+  const [nota, setNota] = useState<string>(o.presupuesto_nota || "");
+  const [editar, setEditar] = useState(false);
+  const [g, setG] = useState(false);
+  const enviar = async () => {
+    if (!(Number(final) > 0)) return toast.error("Poné el presupuesto final");
+    setG(true);
+    const { error } = await db.rpc("pc_enviar_local", { p_id: o.id, p_presupuesto: Number(final), p_nota: nota });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success(`Presupuesto enviado al local ${o.local}`);
+    setEditar(false);
+    onCambio();
+  };
+  const estadoTxt = !o.tecnico_enviado_at ? ["Ariel todavía no diagnosticó", ""]
+    : !o.enviado_local_at ? ["Para mandar presupuesto al local", "bg-warning text-warning-foreground"]
+    : !o.respuesta ? ["Esperando respuesta del cliente", ""]
+    : o.respuesta === "acepto" ? ["Cliente aceptó", "bg-success text-success-foreground"] : ["Cliente no aceptó", "bg-destructive text-destructive-foreground"];
+  const mostrarForm = o.tecnico_enviado_at && o.estado === "en_taller" && (!o.enviado_local_at || editar);
+  return (
+    <Card className={o.tecnico_enviado_at && !o.enviado_local_at ? "border-2 border-warning" : ""}>
+      <CardContent className="p-4 space-y-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-lg font-bold">{o.numero}</span>
+          <Badge variant="outline">{o.local}</Badge>
+          <Badge className={estadoTxt[1]} variant={estadoTxt[1] ? "default" : "outline"}>{estadoTxt[0]}</Badge>
+          {tecTermino(o.tecnico_estado) && <Badge variant="outline">Técnico: {tecTexto(o.tecnico_estado)}</Badge>}
+        </div>
+        <div><b>{o.cliente_nombre}</b> · {o.cliente_telefono} · {o.equipo_tipo} {[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")}</div>
+        <div><b>Falla:</b> {o.falla}</div>
+        {o.tecnico_enviado_at && (
+          <div className="rounded-md border p-2 space-y-1 bg-muted/40">
+            <div className="text-xs font-semibold">Lo que mandó Ariel · {fecha(o.tecnico_enviado_at)}</div>
+            <div><b>Diagnóstico:</b> {o.diagnostico}</div>
+            <div><b>Repuesto:</b> {o.repuesto ? <ConLinks texto={o.repuesto} /> : "No lleva"}</div>
+            <div><b>Mano de obra:</b> {plata(o.mano_obra)}</div>
+          </div>
+        )}
+        {o.enviado_local_at && !editar && (
+          <div className="space-y-1">
+            <div><b>Presupuesto final:</b> {plata(o.presupuesto_final)}{o.presupuesto_nota ? ` · ${o.presupuesto_nota}` : ""}</div>
+            <div className="text-xs text-muted-foreground">Enviado al local {fecha(o.enviado_local_at)}{o.enviado_por ? ` · ${o.enviado_por}` : ""}</div>
+            {o.respuesta && <div className="text-xs text-muted-foreground">Respuesta: {o.respuesta === "acepto" ? "aceptó" : "no aceptó"} · {fecha(o.respuesta_at)}{o.respuesta_por ? ` · ${o.respuesta_por}` : ""}</div>}
+            {o.estado === "en_taller" && !o.respuesta && <Button size="sm" variant="ghost" onClick={() => setEditar(true)}>Cambiar presupuesto</Button>}
+          </div>
+        )}
+        {mostrarForm && (
+          <div className="flex flex-wrap items-end gap-2 pt-1">
+            <div className="space-y-1">
+              <Label className="text-xs">Presupuesto final para el cliente ($)</Label>
+              <Input inputMode="numeric" className="w-40" value={final} onChange={e => setFinal(e.target.value.replace(/[^\d]/g, ""))} />
+            </div>
+            <div className="space-y-1 flex-1 min-w-48">
+              <Label className="text-xs">Nota para el local (opcional)</Label>
+              <Input value={nota} onChange={e => setNota(e.target.value)} placeholder="Ej: demora 5 días el repuesto" />
+            </div>
+            <Button disabled={g} onClick={enviar}><Send className="w-4 h-4 mr-1" />Enviar al local</Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// Local: presupuesto final de una orden de PC y respuesta del cliente
+function PresupuestoPCLocal({ o, onCambio }: { o: any; onCambio: () => void }) {
+  const [p, setP] = useState<any>(undefined);
+  const [nombreR, setNombreR] = useState(leerVendedor());
+  const [r, setR] = useState(0);
+  useEffect(() => {
+    db.rpc("pc_presupuesto", { p_id: o.id }).then(({ data }: any) => setP((data || [])[0] || null));
+  }, [o.id, r]);
+  if (p === undefined) return null;
+  if (!p) return <div className="rounded-md border p-3 text-sm text-muted-foreground">PC: esperando el diagnóstico y presupuesto de administración.</div>;
+  const responder = async (acepto: boolean) => {
+    if (!nombreR.trim()) return toast.error("Escribí tu nombre");
+    if (!confirm(acepto ? "¿El cliente ACEPTÓ el presupuesto?" : "¿El cliente NO aceptó el presupuesto?")) return;
+    const { error } = await db.rpc("pc_responder", { p_id: o.id, p_acepto: acepto, p_nombre: nombreR.trim() });
+    if (error) return toast.error(error.message);
+    toast.success("Listo, se le avisó al técnico");
+    setR(x => x + 1); onCambio();
+  };
+  return (
+    <div className={`rounded-md border-2 p-3 space-y-2 text-sm ${p.respuesta ? "" : "border-warning"}`}>
+      <div className="font-semibold">Presupuesto PC: {plata(p.presupuesto_final)}</div>
+      {p.presupuesto_nota && <div>{p.presupuesto_nota}</div>}
+      <div className="text-xs text-muted-foreground">Enviado por administración {fecha(p.enviado_local_at)}</div>
+      {p.respuesta ? (
+        <Badge className={p.respuesta === "acepto" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>
+          {p.respuesta === "acepto" ? "El cliente aceptó" : "El cliente no aceptó"} · {fecha(p.respuesta_at)}{p.respuesta_por ? ` · ${p.respuesta_por}` : ""}
+        </Badge>
+      ) : o.estado === "en_taller" && (
+        <div className="space-y-2">
+          <p>Consultale al cliente y marcá la respuesta:</p>
+          <Input className="max-w-xs" placeholder="Tu nombre" value={nombreR} onChange={e => setNombreR(e.target.value)} />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => responder(true)}>Aceptó</Button>
+            <Button size="sm" variant="destructive" onClick={() => responder(false)}>No aceptó</Button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1221,6 +1547,7 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
         )}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xl font-bold">{o.numero}</span>
+          {o.area && o.area !== "hard" && <Badge className="bg-primary text-primary-foreground">{AREA_TXT[o.area]}</Badge>}
           <Badge variant="outline">{o.local}</Badge>
           <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
           {o.tipo_ingreso === "diagnostico" && !o.confirmada && !terminada && <Badge variant="outline">Sin confirmar por el cliente</Badge>}

@@ -28,6 +28,10 @@ const LIBRERIA = [
   "Marcador permanente rojo", "Marcador permanente verde", "Marcador permanente negro", "Marcador permanente azul",
   "Lapicera", "Cinta de papel", "Cinta de embalar", "Hojas A4", "Tóner Samsung 2020", "Tóner HP", "Rollos de posnet",
 ];
+const BOLSAS = [
+  "Bolsa friselina 20x25", "Bolsa friselina 45x40", "Bolsas de residuos", "Bolsas de cartulina",
+  "Bolsa polietileno 25x35", "Bolsa polietileno 40x50",
+];
 // Número de gancho de abrochadora de cada local
 function ganchoDe(local: string) {
   const n = local.toLowerCase();
@@ -66,7 +70,7 @@ function InsumosPage() {
   const nombreLocal = (id: any) => locales.find(l => l.id === String(id))?.nombre || "-";
   const gancho = local ? ganchoDe(nombreLocal(local)) : null;
   const itemGancho = `Ganchos de abrochadora${gancho ? ` N° ${gancho}` : ""}`;
-  const items = [...LIMPIEZA, ...LIBRERIA, itemGancho].filter(i => tildados[i]);
+  const items = [...LIMPIEZA, ...LIBRERIA, itemGancho, ...BOLSAS].filter(i => tildados[i]);
 
   const enviar = async () => {
     if (!local) return toast.error("Elegí el local");
@@ -118,6 +122,7 @@ function InsumosPage() {
           )}
           <Lista titulo="Limpieza" items={LIMPIEZA} />
           <Lista titulo="Librería" items={[...LIBRERIA, itemGancho]} />
+          <Lista titulo="Bolsas" items={BOLSAS} />
           <div className="space-y-1">
             <Label>Otros insumos</Label>
             <Textarea rows={2} placeholder="Escribí lo que no está en la lista" value={otros} onChange={e => setOtros(e.target.value)} />

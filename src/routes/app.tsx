@@ -4,7 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { puedeVer } from "@/lib/permisos";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning, ShoppingBasket, Users } from "lucide-react";
+import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning, ShoppingBasket, Users, Megaphone } from "lucide-react";
 import { BotonNotificaciones } from "@/components/BotonNotificaciones";
 import { refrescarPush, desactivarPush } from "@/lib/push";
 
@@ -43,6 +43,7 @@ function AppLayout() {
     ...(puedeVer(rol, "historial") ? [{ to: "/app/historial", label: "Historial", icon: History }] : []),
     { to: "/app/ordenes", label: "Órdenes", icon: ClipboardList },
     ...(puedeVer(rol, "insumos") ? [{ to: "/app/insumos", label: "Insumos", icon: ShoppingBasket }] : []),
+    ...(rol && rol !== "tecnico" ? [{ to: "/app/administracion", label: "Administración", icon: Megaphone }] : []),
     // Organización institucional: los admins la administran; los demás abren el ingreso de empleados
     // (el técnico solo ve Órdenes)
     ...(isAdmin
