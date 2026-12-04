@@ -25,6 +25,8 @@ function Home() {
   }, [rol]);
 
   const tiles = [
+    // Administración: avisos a los locales y promos de tarjetas (primero; no la ve el técnico)
+    ...(rol && rol !== "tecnico" ? [{ to: "/app/administracion", title: "Administración", desc: "Avisos a los locales y promos de tarjetas", icon: Megaphone, color: "from-accent to-primary" }] : []),
     ...[
     { to: "/app/reclamos", title: "Pendientes", desc: "Cambios, reingresos y casos de clientes", icon: MessageSquareWarning, color: "from-accent to-primary" },
     { to: "/app/ordenes", title: "Órdenes de reparación", desc: "Ingreso, taller, entrega y ticket", icon: ClipboardList, color: "from-primary to-accent" },
@@ -33,8 +35,6 @@ function Home() {
     { to: "/app/catalogo", title: "Catalogo de Repuestos", desc: "Proveedores, precios, calidad", icon: Package, color: "from-accent to-primary" },
     { to: "/app/historial", title: "Historial", desc: "Buscar presupuestos", icon: History, color: "from-primary to-primary" },
     ].filter(t => puedeVer(rol, SECCION[t.to])),
-    // Administración: avisos a los locales y promos de tarjetas (no la ve el técnico)
-    ...(rol && rol !== "tecnico" ? [{ to: "/app/administracion", title: "Administración", desc: "Avisos a los locales y promos de tarjetas", icon: Megaphone, color: "from-accent to-primary" }] : []),
     // El técnico solo ve Órdenes
     ...(isAdmin
       ? [{ to: "/app/organizacion", title: "Organización institucional", desc: "Comunicados, horarios, reglamento y empleados", icon: Users, color: "from-primary to-accent" }]
