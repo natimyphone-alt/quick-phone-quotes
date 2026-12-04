@@ -1065,6 +1065,27 @@ const puedeEnviarLiquidacion = (pend: any[]) => {
   return pend.length > 0 && (dia === 6 || dia === 0 || pend.some(p => diaLocal(p.terminado_at) < lunesActual()));
 };
 
+// Horas en taller sin contar los domingos
+function horasHabiles(desde: string, hasta = new Date()) {
+  let t = new Date(desde).getTime();
+  const fin = hasta.getTime();
+  let horas = 0;
+  while (t < fin) {
+    const d = new Date(t);
+    const finDia = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    const tramo = Math.min(finDia, fin) - t;
+    if (d.getDay() !== 0) horas += tramo / 3600000;
+    t += tramo;
+  }
+  return horas;
+}
+// Alerta: el técnico todavía no mandó el diagnóstico (1 día hábil amarillo, 2 rojo)
+function alertaTaller(o: any): "" | "amarillo" | "rojo" {
+  if (o.estado !== "en_taller" || o.tecnico_estado !== "ingresado" || o.diagnostico || !o.tecnico_asignada_at) return "";
+  const h = horasHabiles(o.tecnico_asignada_at);
+  return h >= 48 ? "rojo" : h >= 24 ? "amarillo" : "";
+}
+
 function PantallaTecnico() {
   const [ver, setVer] = useState<"ingresado" | "repuesto" | "terminado" | "liquidacion">("ingresado");
   const [todas, setTodas] = useState<any[]>([]);
@@ -1083,8 +1104,10 @@ function PantallaTecnico() {
   }, [r]);
   const grupo = (o: any) => tecTermino(o.tecnico_estado) ? "terminado" : esperaRepuesto(o) ? "repuesto" : "ingresado";
   const q = buscar.trim().toLowerCase();
+  const peso = (o: any) => ({ rojo: 0, amarillo: 1, "": 2 })[alertaTaller(o)];
   const lista = todas
     .filter(o => grupo(o) === ver)
+    .sort((a, b) => ver === "ingresado" ? peso(a) - peso(b) || String(a.tecnico_asignada_at).localeCompare(String(b.tecnico_asignada_at)) : 0)
     .filter(o => ver !== "terminado" || !q || [o.numero, o.equipo_marca, o.equipo_modelo, o.local].join(" ").toLowerCase().includes(q));
   const cuenta = (g: string) => todas.filter(o => grupo(o) === g && (g !== "terminado" || o.estado === "en_taller")).length;
   const avisoLiquidacion = puedeEnviarLiquidacion(pendLiq) && ver !== "liquidacion";
@@ -1103,7 +1126,11 @@ function PantallaTecnico() {
       )}
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
         <TabsList className="grid w-full h-auto gap-1 grid-cols-2 sm:grid-cols-4">
-          <TabsTrigger value="ingresado">Ingresado ({cuenta("ingresado")})</TabsTrigger>
+          <TabsTrigger value="ingresado">
+            Ingresado ({cuenta("ingresado")})
+            {todas.some(o => alertaTaller(o) === "rojo") ? <span className="ml-1 w-2 h-2 rounded-full bg-destructive inline-block" />
+              : todas.some(o => alertaTaller(o) === "amarillo") ? <span className="ml-1 w-2 h-2 rounded-full bg-warning inline-block" /> : null}
+          </TabsTrigger>
           <TabsTrigger value="repuesto">Esperando repuesto ({cuenta("repuesto")})</TabsTrigger>
           <TabsTrigger value="terminado">Terminados</TabsTrigger>
           <TabsTrigger value="liquidacion">Liquidación</TabsTrigger>
@@ -1150,6 +1177,7 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
   const [fotos, setFotos] = useState<File[]>([]);
   const terminada = tecTermino(o.tecnico_estado);
   const enTaller = o.estado === "en_taller";
+  const alerta = alertaTaller(o);
   const enviar = async (estado: string | null, ok: string, rutas: string[] | null = null) => {
     if (estado && estado !== "ingresado" && !diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar");
     setG(true);
@@ -1184,8 +1212,13 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
     onCambio();
   };
   return (
-    <Card>
+    <Card className={alerta === "rojo" ? "border-2 border-destructive bg-destructive/5" : alerta === "amarillo" ? "border-2 border-warning bg-warning/10" : ""}>
       <CardContent className="p-4 space-y-3">
+        {alerta && (
+          <div className={`rounded-md px-3 py-2 text-sm font-semibold ${alerta === "rojo" ? "bg-destructive text-destructive-foreground" : "bg-warning text-warning-foreground"}`}>
+            {alerta === "rojo" ? "Lleva 2 días o más en taller" : "Lleva 1 día en taller"} · Recordá enviar el diagnóstico
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xl font-bold">{o.numero}</span>
           <Badge variant="outline">{o.local}</Badge>
