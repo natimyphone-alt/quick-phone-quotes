@@ -27,7 +27,7 @@ export const Route = createFileRoute("/app/organizacion")({
 
 const db = supabase as any;
 type Local = { id: string; nombre: string };
-type Empleado = { id: string; nombre: string; activo: boolean; created_at: string; baja_at: string | null };
+type Empleado = { id: string; nombre: string; activo: boolean; created_at: string; baja_at: string | null; debe_cambiar_clave?: boolean };
 
 function OrganizacionPage() {
   const { isAdmin, loading, rol } = useAuth();
@@ -561,34 +561,33 @@ async function llamarAdmin(body: Record<string, unknown>) {
   return data;
 }
 
-function claveSugerida(nombre: string) {
-  const base = (nombre.trim().split(" ")[0] || "Myp").normalize("NFD").replace(/[^A-Za-z]/g, "").slice(0, 3) || "Myp";
-  return base.charAt(0).toUpperCase() + base.slice(1).toLowerCase() + String(Math.floor(1000 + Math.random() * 9000));
-}
-
-function mensajeAcceso(nombre: string, clave: string) {
+const CLAVE_INICIAL = "123456";
+function mensajeAcceso(nombre: string) {
   return `Hola ${nombre.split(" ")[0]}! Ya tenés tu acceso a Organización institucional de MyPhone.\n\n` +
     `1. Entrá a hub.myphone.com.ar\n2. Tocá *Empleados*\n3. Escribí las primeras 3 letras de tu nombre y elegí *${nombre}*\n` +
-    `4. Tu clave es: *${clave}*\n\nSi es tu celular, tildá "Es mi celular" y después tocá "Activar avisos" para recibir los comunicados.`;
+    `4. La primera vez entrás con la clave *${CLAVE_INICIAL}* y elegís tu propia clave.\n\n` +
+    `Si es tu celular, tildá "Es mi celular" y después tocá "Activar avisos" para recibir los comunicados.`;
+}
+function mensajeBlanqueo(nombre: string) {
+  return `Hola ${nombre.split(" ")[0]}! Te blanqueé la clave de Organización institucional (hub.myphone.com.ar → Empleados).\n\n` +
+    `Entrá con la clave *${CLAVE_INICIAL}* y elegí una nueva.`;
 }
 
 function Empleados({ empleados, recargar }: { empleados: Empleado[]; recargar: () => void }) {
   const [nombre, setNombre] = useState("");
-  const [clave, setClave] = useState("");
   const [creando, setCreando] = useState(false);
   const [mensaje, setMensaje] = useState<string | null>(null);
-  const [fila, setFila] = useState<{ id: string; modo: "clave" | "nombre"; valor: string } | null>(null);
+  const [fila, setFila] = useState<{ id: string; valor: string } | null>(null);
 
   const crear = async () => {
     const n = nombre.trim().replace(/\s+/g, " ");
     if (n.split(" ").length < 2) return toast.error("Escribí nombre y apellido");
-    if (clave.length < 6) return toast.error("La clave tiene que tener al menos 6 caracteres");
     setCreando(true);
     try {
-      await llamarAdmin({ accion: "crear", nombre: n, clave });
+      await llamarAdmin({ accion: "crear", nombre: n });
       toast.success("Empleado creado");
-      setMensaje(mensajeAcceso(n, clave));
-      setNombre(""); setClave("");
+      setMensaje(mensajeAcceso(n));
+      setNombre("");
       recargar();
     } catch (e: any) {
       toast.error(e.message);
@@ -600,16 +599,21 @@ function Empleados({ empleados, recargar }: { empleados: Empleado[]; recargar: (
   const guardarFila = async (e: Empleado) => {
     if (!fila) return;
     try {
-      if (fila.modo === "clave") {
-        if (fila.valor.length < 6) return toast.error("La clave tiene que tener al menos 6 caracteres");
-        await llamarAdmin({ accion: "clave", id: e.id, clave: fila.valor });
-        toast.success("Clave cambiada");
-        setMensaje(`Hola ${e.nombre.split(" ")[0]}! Tu nueva clave para Organización institucional (hub.myphone.com.ar → Empleados) es: *${fila.valor}*`);
-      } else {
-        await llamarAdmin({ accion: "editar", id: e.id, nombre: fila.valor });
-        toast.success("Nombre actualizado");
-      }
+      await llamarAdmin({ accion: "editar", id: e.id, nombre: fila.valor });
+      toast.success("Nombre actualizado");
       setFila(null);
+      recargar();
+    } catch (err: any) {
+      toast.error(err.message);
+    }
+  };
+
+  const blanquear = async (e: Empleado) => {
+    if (!confirm(`¿Blanquear la clave de ${e.nombre}? Va a entrar con ${CLAVE_INICIAL} y elegir una nueva.`)) return;
+    try {
+      await llamarAdmin({ accion: "blanquear", id: e.id });
+      toast.success("Clave blanqueada");
+      setMensaje(mensajeBlanqueo(e.nombre));
       recargar();
     } catch (err: any) {
       toast.error(err.message);
@@ -639,19 +643,12 @@ function Empleados({ empleados, recargar }: { empleados: Empleado[]; recargar: (
     <div className="space-y-4 pt-2">
       <Card>
         <CardHeader><CardTitle className="text-lg">Nuevo empleado</CardTitle>
-          <CardDescription>Entra con su nombre y su clave. No necesita mail.</CardDescription>
+          <CardDescription>Entra con su nombre, sin mail. La primera vez usa la clave {CLAVE_INICIAL} y elige la suya.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="space-y-1">
             <Label>Nombre y apellido</Label>
             <Input value={nombre} onChange={e => setNombre(e.target.value)} placeholder="Juan Pérez" />
-          </div>
-          <div className="space-y-1">
-            <Label>Clave (mínimo 6 caracteres)</Label>
-            <div className="flex gap-2">
-              <Input value={clave} onChange={e => setClave(e.target.value)} />
-              <Button type="button" variant="outline" onClick={() => setClave(claveSugerida(nombre))}>Generar</Button>
-            </div>
           </div>
           <Button onClick={crear} disabled={creando} className="w-full"><UserPlus className="w-4 h-4 mr-1" />{creando ? "Creando..." : "Crear empleado"}</Button>
         </CardContent>
@@ -683,20 +680,20 @@ function Empleados({ empleados, recargar }: { empleados: Empleado[]; recargar: (
               {e.activo
                 ? <Badge className="bg-success text-success-foreground">Activo</Badge>
                 : <Badge variant="outline">Dado de baja {e.baja_at ? fechaHora(e.baja_at).split(",")[0] : ""}</Badge>}
+              {e.activo && e.debe_cambiar_clave && <Badge variant="outline">Todavía con clave {CLAVE_INICIAL}</Badge>}
               <span className="text-xs text-muted-foreground">Alta: {fechaHora(e.created_at).split(",")[0]}</span>
             </div>
             {fila?.id === e.id ? (
               <div className="flex flex-wrap gap-2">
                 <Input className="max-w-xs" autoFocus value={fila.valor} onChange={ev => setFila({ ...fila, valor: ev.target.value })}
-                  placeholder={fila.modo === "clave" ? "Nueva clave" : "Nombre y apellido"} />
-                {fila.modo === "clave" && <Button variant="outline" onClick={() => setFila({ ...fila, valor: claveSugerida(e.nombre) })}>Generar</Button>}
+                  placeholder="Nombre y apellido" />
                 <Button onClick={() => guardarFila(e)}>Guardar</Button>
                 <Button variant="ghost" onClick={() => setFila(null)}>Cancelar</Button>
               </div>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {e.activo && <Button size="sm" variant="outline" onClick={() => setFila({ id: e.id, modo: "clave", valor: "" })}>Cambiar clave</Button>}
-                {e.activo && <Button size="sm" variant="outline" onClick={() => setFila({ id: e.id, modo: "nombre", valor: e.nombre })}>Editar nombre</Button>}
+                {e.activo && <Button size="sm" variant="outline" onClick={() => blanquear(e)}>Blanquear clave</Button>}
+                {e.activo && <Button size="sm" variant="outline" onClick={() => setFila({ id: e.id, valor: e.nombre })}>Editar nombre</Button>}
                 <Button size="sm" variant={e.activo ? "destructive" : "outline"} onClick={() => bajaAlta(e)}>{e.activo ? "Dar de baja" : "Reactivar"}</Button>
               </div>
             )}

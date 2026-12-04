@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { ArrowLeft, Bell, BellOff, BellRing, CheckCircle2, LogOut, Users } from "lucide-react";
+import { ArrowLeft, Bell, BellOff, BellRing, CheckCircle2, KeyRound, LogOut, Users } from "lucide-react";
 
 export const Route = createFileRoute("/equipo")({
   ssr: false,
@@ -23,7 +23,7 @@ export const Route = createFileRoute("/equipo")({
 });
 
 const MINUTOS_INACTIVIDAD = 10;
-type Yo = { tipo: "empleado"; id: string; nombre: string };
+type Yo = { tipo: "empleado"; id: string; nombre: string; debe_cambiar_clave?: boolean };
 
 function EquipoPage() {
   const db = supabaseEmpleado() as any;
@@ -71,6 +71,7 @@ function EquipoPage() {
     return <div className="min-h-screen flex items-center justify-center text-muted-foreground">Cargando...</div>;
   }
   if (!sesion || !yo) return <IngresoEmpleado />;
+  if (yo.debe_cambiar_clave) return <CambiarClave yo={yo} salir={salir} obligatoria onListo={() => setYo({ ...yo, debe_cambiar_clave: false })} />;
   return <SeccionEmpleado yo={yo} salir={salir} />;
 }
 
@@ -164,12 +165,57 @@ function IngresoEmpleado() {
   );
 }
 
+// ---------------------------------------------------------------- Cambiar clave
+const CLAVE_INICIAL = "123456";
+function CambiarClave({ yo, salir, obligatoria, onListo }: { yo: Yo; salir: () => void; obligatoria?: boolean; onListo: () => void }) {
+  const db = supabaseEmpleado() as any;
+  const [c1, setC1] = useState("");
+  const [c2, setC2] = useState("");
+  const [g, setG] = useState(false);
+  const guardar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (c1.length < 6) return toast.error("La clave tiene que tener al menos 6 caracteres");
+    if (c1 === CLAVE_INICIAL) return toast.error("Elegí una clave distinta de " + CLAVE_INICIAL);
+    if (c1 !== c2) return toast.error("Las dos claves no coinciden");
+    setG(true);
+    const { error } = await db.auth.updateUser({ password: c1 });
+    if (error) { setG(false); return toast.error(/different|same/i.test(error.message) ? "La clave nueva tiene que ser distinta de la anterior" : error.message); }
+    await db.rpc("org_clave_cambiada");
+    setG(false);
+    toast.success("Listo, ya tenés tu clave nueva");
+    onListo();
+  };
+  const form = (
+    <form onSubmit={guardar} className="space-y-3">
+      <div className="space-y-1"><Label>Clave nueva (mínimo 6 caracteres)</Label><Input type="password" autoFocus value={c1} onChange={e => setC1(e.target.value)} /></div>
+      <div className="space-y-1"><Label>Repetí la clave nueva</Label><Input type="password" value={c2} onChange={e => setC2(e.target.value)} /></div>
+      <Button type="submit" className="w-full h-11 text-base" disabled={g}>{g ? "Guardando..." : "Guardar clave"}</Button>
+    </form>
+  );
+  if (!obligatoria) return form;
+  return (
+    <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-primary to-accent">
+      <Card className="w-full max-w-md shadow-2xl">
+        <CardHeader className="text-center space-y-1">
+          <CardTitle className="text-xl">Hola, {yo.nombre.split(" ")[0]}</CardTitle>
+          <CardDescription>Antes de seguir, elegí tu propia clave. Es personal: no se la pases a nadie.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {form}
+          <Button variant="ghost" className="w-full" onClick={salir}>Salir</Button>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- Sección
 type Pendiente = { tipo: "documento" | "comunicado"; ref: string; version: number; titulo: string; contenido: string; fotos: string[]; fecha: string; autor: string | null };
 
 function SeccionEmpleado({ yo, salir }: { yo: Yo; salir: () => void }) {
   const db = supabaseEmpleado() as any;
   const [pendientes, setPendientes] = useState<Pendiente[] | null>(null);
+  const [verClave, setVerClave] = useState(false);
   const tokenEmpleado = useCallback(async () => (await db.auth.getSession()).data.session?.access_token || "", []);
 
   const cargarPendientes = useCallback(() => {
@@ -190,6 +236,9 @@ function SeccionEmpleado({ yo, salir }: { yo: Yo; salir: () => void }) {
           </div>
           <div className="flex items-center gap-1">
             {sesionRecordada() && <CampanitaEmpleado yo={yo} />}
+            <Button size="sm" variant="ghost" onClick={() => setVerClave(v => !v)} className="text-primary-foreground hover:bg-white/10" title="Cambiar mi clave">
+              <KeyRound className="w-4 h-4" />
+            </Button>
             <Button size="sm" variant="ghost" onClick={salir} className="text-primary-foreground hover:bg-white/10">
               <LogOut className="w-4 h-4 mr-1" />Salir
             </Button>
@@ -199,6 +248,12 @@ function SeccionEmpleado({ yo, salir }: { yo: Yo; salir: () => void }) {
 
       <main className="flex-1 max-w-3xl w-full mx-auto p-4 space-y-4">
         <h1 className="text-xl font-bold">Organización institucional</h1>
+        {verClave && (
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-base">Cambiar mi clave</CardTitle></CardHeader>
+            <CardContent><CambiarClave yo={yo} salir={salir} onListo={() => setVerClave(false)} /></CardContent>
+          </Card>
+        )}
         {pendientes === null ? (
           <p className="text-muted-foreground">Cargando...</p>
         ) : pendientes.length > 0 ? (
