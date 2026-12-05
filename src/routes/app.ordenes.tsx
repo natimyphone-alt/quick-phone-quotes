@@ -355,6 +355,45 @@ function Elegir({ v, on, opciones, placeholder = "Elegí" }: { v: string; on: (v
     </Select>
   );
 }
+// Agregar un repuesto a una orden que ya está en taller (vuelve a "Repuestos a pedir")
+function AgregarRepuesto({ o, autor, onListo }: { o: any; autor: string; onListo: () => void }) {
+  const [abierto, setAbierto] = useState(false);
+  const [desc, setDesc] = useState("");
+  const [calidad, setCalidad] = useState("");
+  const [total, setTotal] = useState(o.presupuesto != null ? String(Math.round(o.presupuesto)) : "");
+  const [g, setG] = useState(false);
+  if (!abierto) return <Button size="sm" variant="outline" className="w-fit" onClick={() => setAbierto(true)}>+ Agregar repuesto</Button>;
+  const guardar = async () => {
+    if (!desc.trim()) return toast.error("Escribí qué repuesto es");
+    if (!calidad) return toast.error("Elegí la calidad");
+    if (!(Number(total) > 0)) return toast.error("Poné el presupuesto total nuevo");
+    setG(true);
+    const { error } = await db.rpc("orden_agregar_repuesto", { p_id: o.id, p_desc: desc, p_calidad: calidad, p_presupuesto: Number(total), p_autor: autor });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success(calidad === "No lleva repuesto" ? "Agregado" : "Agregado: pasó a Repuestos a pedir");
+    setAbierto(false); setDesc(""); setCalidad("");
+    onListo();
+  };
+  return (
+    <div className="rounded-md border-2 border-primary p-3 space-y-2 text-sm">
+      <div className="flex items-center justify-between"><b>Agregar repuesto a la orden {o.numero}</b>
+        <Button size="sm" variant="ghost" onClick={() => setAbierto(false)}><X className="w-4 h-4" /></Button></div>
+      {o.repuesto_desc && <div className="text-muted-foreground">Ya tiene: {o.repuesto_desc}</div>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input className="flex-1 min-w-48" placeholder="Ej: flex de carga" value={desc} onChange={e => setDesc(e.target.value)} />
+        <div className="w-44"><Elegir v={calidad} on={setCalidad} opciones={CALIDADES} placeholder="Calidad" /></div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span>Presupuesto total nuevo $</span>
+        <Input className="w-36" inputMode="numeric" value={total} onChange={e => setTotal(e.target.value.replace(/[^\d]/g, ""))} />
+        {o.presupuesto != null && <span className="text-xs text-muted-foreground">(antes {plata(o.presupuesto)})</span>}
+      </div>
+      <Button disabled={g} onClick={guardar}>{g ? "Guardando..." : "Agregar"}</Button>
+    </div>
+  );
+}
+
 // Varios repuestos en una misma orden (ej: módulo + flex). Se guardan juntos en "Trabajo / repuesto".
 type Rep = { desc: string; calidad: string };
 const repVacio = (): Rep => ({ desc: "", calidad: "" });
@@ -826,6 +865,7 @@ function Repuestos({ ses, recarga, onCambio }: { ses: Ses; recarga: number; onCa
               <span className="text-sm">{nombreLocal(locales, o.sucursal_id)}</span>
             </div>
             <div><b>{o.repuesto_desc || "—"}</b> · {o.calidad} · {equipoDe(o)}</div>
+            {o.repuesto_estado === "a_pedir" && o.repuesto_agregado_at && <Badge className="bg-warning text-warning-foreground w-fit">Repuesto agregado {fecha(o.repuesto_agregado_at)}</Badge>}
             <Recorrido o={o} />
             <div className="text-sm text-muted-foreground">
               Seña {plata(o.sena)} · {o.cliente_nombre}{o.repuesto_proveedor ? ` · Proveedor: ${o.repuesto_proveedor}` : ""}
@@ -919,6 +959,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
             <Button size="sm" variant="outline" className="w-fit" onClick={() => setPidiendo(true)}>Pedir precio de un repuesto</Button>
           )
         )}
+        {o.estado === "en_taller" && <AgregarRepuesto o={o} autor={ses.nombre} onListo={() => { leer(); onCambio(); }} />}
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap gap-2">
             <Badge>{o.estado === "en_taller" ? "En taller" : o.estado === "terminada" ? "Terminada" : "Entregada"}</Badge>
