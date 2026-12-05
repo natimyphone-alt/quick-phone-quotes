@@ -361,18 +361,25 @@ function AgregarRepuesto({ o, autor, onListo }: { o: any; autor: string; onListo
   const [desc, setDesc] = useState("");
   const [calidad, setCalidad] = useState("");
   const [total, setTotal] = useState(o.presupuesto != null ? String(Math.round(o.presupuesto)) : "");
+  const [sena, setSena] = useState("");
+  const [forma, setForma] = useState("");
   const [g, setG] = useState(false);
   if (!abierto) return <Button size="sm" variant="outline" className="w-fit" onClick={() => setAbierto(true)}>+ Agregar repuesto</Button>;
   const guardar = async () => {
     if (!desc.trim()) return toast.error("Escribí qué repuesto es");
     if (!calidad) return toast.error("Elegí la calidad");
     if (!(Number(total) > 0)) return toast.error("Poné el presupuesto total nuevo");
+    if (Number(sena) > 0 && !forma) return toast.error("Elegí la forma de pago de la seña");
     setG(true);
-    const { error } = await db.rpc("orden_agregar_repuesto", { p_id: o.id, p_desc: desc, p_calidad: calidad, p_presupuesto: Number(total), p_autor: autor });
+    const { error } = await db.rpc("orden_agregar_repuesto", {
+      p_id: o.id, p_desc: desc, p_calidad: calidad, p_presupuesto: Number(total), p_autor: autor,
+      p_sena: Number(sena) > 0 ? Number(sena) : null, p_sena_forma: Number(sena) > 0 ? forma : null,
+    });
     setG(false);
     if (error) return toast.error(error.message);
-    toast.success(calidad === "No lleva repuesto" ? "Agregado" : "Agregado: pasó a Repuestos a pedir");
-    setAbierto(false); setDesc(""); setCalidad("");
+    toast.success(calidad === "No lleva repuesto" ? "Agregado"
+      : Number(sena) > 0 ? "Agregado: pasó a Repuestos a pedir" : "Agregado. Sin seña el repuesto no se pide todavía");
+    setAbierto(false); setDesc(""); setCalidad(""); setSena(""); setForma("");
     onListo();
   };
   return (
@@ -389,6 +396,18 @@ function AgregarRepuesto({ o, autor, onListo }: { o: any; autor: string; onListo
         <Input className="w-36" inputMode="numeric" value={total} onChange={e => setTotal(e.target.value.replace(/[^\d]/g, ""))} />
         {o.presupuesto != null && <span className="text-xs text-muted-foreground">(antes {plata(o.presupuesto)})</span>}
       </div>
+      {calidad !== "No lleva repuesto" && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Seña del repuesto nuevo $</span>
+            <Input className="w-32" inputMode="numeric" value={sena} onChange={e => setSena(e.target.value.replace(/[^\d]/g, ""))} />
+            <div className="w-44"><Elegir v={forma} on={setForma} opciones={FORMAS_PAGO} placeholder="Forma de pago" /></div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {o.sena ? `Ya dejó ${plata(o.sena)} de seña: esta se suma. ` : ""}Con seña, el repuesto pasa a Repuestos a pedir. Sin seña, queda anotado pero no se pide.
+          </p>
+        </>
+      )}
       <Button disabled={g} onClick={guardar}>{g ? "Guardando..." : "Agregar"}</Button>
     </div>
   );
