@@ -12,6 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { useEsNuevo } from "@/lib/novedades";
 import { CheckCircle2, RefreshCw, Send } from "lucide-react";
 
 export const Route = createFileRoute("/app/insumos")({
@@ -46,6 +47,7 @@ type Local = { id: string; nombre: string };
 const fecha = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", hour12: false }) : "—");
 
 function InsumosPage() {
+  const esNuevo = useEsNuevo("insumos");
   const { user, rol, sucursalId, nombre } = useAuth();
   const [locales, setLocales] = useState<Local[]>([]);
   const [local, setLocal] = useState("");
@@ -141,6 +143,7 @@ function InsumosPage() {
           <CardContent className="p-3 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">{nombreLocal(p.sucursal_id)}</span>
+              {esNuevo(p.created_at, p.pedido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
               {p.estado === "pedido"
                 ? <Badge className="bg-success text-success-foreground">Insumos pedidos</Badge>
                 : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}

@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import { useEsNuevo } from "@/lib/novedades";
 import { CheckCircle2, RefreshCw, Send, Trash2 } from "lucide-react";
 
 export const Route = createFileRoute("/app/administracion")({
@@ -124,6 +125,7 @@ function NuevoAviso({ onPublicado }: { onPublicado: () => void }) {
 function TarjetaAviso({ a, admin, gestor, onCambio }: { a: any; admin: boolean; gestor: boolean; onCambio: () => void }) {
   const [nombre, setNombre] = useState(leerNombre());
   const [g, setG] = useState(false);
+  const esNuevo = useEsNuevo("administracion");
   const lecturas: any[] = a.lecturas || [];
   const leidos = lecturas.filter(l => l.leido_at).length;
   const confirmar = async () => {
@@ -147,7 +149,7 @@ function TarjetaAviso({ a, admin, gestor, onCambio }: { a: any; admin: boolean; 
       <CardContent className="p-4 space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="font-semibold">{a.titulo}</div>
+            <div className="font-semibold flex items-center gap-2">{a.titulo}{esNuevo(a.created_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}</div>
             <div className="text-xs text-muted-foreground">{fechaHora(a.created_at)}{a.creado_por ? ` · ${a.creado_por}` : ""}</div>
           </div>
           {admin && <Button size="icon" variant="ghost" onClick={borrar} title="Borrar"><Trash2 className="w-4 h-4" /></Button>}

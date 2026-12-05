@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { useEsNuevo } from "@/lib/novedades";
 import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
 import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, Send, Trash2, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
@@ -611,6 +612,7 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
 // Listas
 // ------------------------------------------------------------------
 function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: string; recarga: number; onCambio: () => void }) {
+  const esNuevo = useEsNuevo("ordenes");
   const [lista, setLista] = useState<any[]>([]);
   const [locales, setLocales] = useState<Local[]>([]);
   const [texto, setTexto] = useState("");
@@ -661,6 +663,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold">{o.numero}</span>
               {o.area && <Badge className="bg-primary text-primary-foreground">{AREA_TXT[o.area]}</Badge>}
+              {esNuevo(o.created_at, o.tecnico_actualizado_at, o.diagnostico_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
               <span className="text-sm">{equipoDe(o)}</span>
               <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
               {o.repuesto_estado && o.estado === "en_taller" && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}

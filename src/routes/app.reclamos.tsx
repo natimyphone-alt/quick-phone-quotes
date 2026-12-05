@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { useEsNuevo } from "@/lib/novedades";
 import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
 import { Camera, CheckCircle2, Clock, MessageCircle, RefreshCw, Search, Send, Trash2, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
@@ -1032,6 +1033,7 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
 // 2. Lista de casos
 // ------------------------------------------------------------------
 function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: boolean; esAdmin?: boolean; recarga: number }) {
+  const esNuevo = useEsNuevo("pendientes");
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [verResueltos, setVerResueltos] = useState(false);
@@ -1095,6 +1097,7 @@ function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: bool
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge className={ui.badge}>{ui.label}</Badge>
                       <span className="font-semibold">{r.numero}</span>
+                      {esNuevo(r.created_at, r.updated_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
                       <span className="text-sm text-muted-foreground">{r.sucursal_nombre}</span>
                       <Badge variant="outline">{ESTADOS[r.estado]}</Badge>
                       {atrasado && <Badge className="bg-destructive text-destructive-foreground"><Clock className="w-3 h-3 mr-1" />Atrasado</Badge>}

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareWarning, ShoppingBasket, Users, Megaphone } from "lucide-react";
 import { BotonNotificaciones } from "@/components/BotonNotificaciones";
 import { refrescarPush, desactivarPush } from "@/lib/push";
+import { SECCION_DE_RUTA, marcarVisto, useContadores } from "@/lib/novedades";
 
 export const Route = createFileRoute("/app")({
   ssr: false,
@@ -25,6 +26,12 @@ function AppLayout() {
   useEffect(() => {
     if (user && rol !== null) refrescarPush().catch(() => {});
   }, [user?.id, rol]);
+  // Novedades sin ver: al entrar a una sección queda vista
+  const contadores = useContadores(!!user && rol !== null);
+  const seccionActual = Object.entries(SECCION_DE_RUTA).find(([r]) => pathname.startsWith(r))?.[1];
+  useEffect(() => {
+    if (user && rol !== null && seccionActual) marcarVisto(seccionActual);
+  }, [seccionActual, user?.id, rol]);
 
   if (loading || !user) {
     return <div className="min-h-screen flex items-center justify-center text-muted-foreground">Cargando...</div>;
@@ -82,11 +89,17 @@ function AppLayout() {
           {navItems.map(item => {
             const Icon = item.icon;
             const active = item.exact ? pathname === item.to : pathname.startsWith(item.to);
+            const nuevas = active ? 0 : contadores[SECCION_DE_RUTA[item.to]] || 0;
             return (
               <Link key={item.to} to={item.to}
-                className={`flex-1 min-w-[68px] flex flex-col items-center py-2 text-xs ${active ? "text-primary font-medium" : "text-muted-foreground"}`}>
+                className={`relative flex-1 min-w-[68px] flex flex-col items-center py-2 text-xs ${active ? "text-primary font-medium" : "text-muted-foreground"}`}>
                 <Icon className="w-5 h-5 mb-0.5" />
                 {item.label}
+                {nuevas > 0 && (
+                  <span className="absolute top-1 right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center">
+                    {nuevas > 99 ? "99+" : nuevas}
+                  </span>
+                )}
               </Link>
             );
           })}

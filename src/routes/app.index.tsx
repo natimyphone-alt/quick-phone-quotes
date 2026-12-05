@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { SECCION_DE_RUTA, useContadores } from "@/lib/novedades";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { DescargarRespaldo } from "@/components/DescargarRespaldo";
@@ -19,6 +20,7 @@ export const Route = createFileRoute("/app/")({
 function Home() {
   const { isAdmin, nombre, rol } = useAuth();
   const [sinLeer, setSinLeer] = useState(0);
+  const contadores = useContadores(false);
   useEffect(() => {
     if (!rol || rol === "tecnico" || rol === "administrador" || rol === "encargado") return;
     (supabase as any).rpc("avisos_sin_leer").then(({ data }: any) => setSinLeer(Number(data) || 0));
@@ -64,9 +66,15 @@ function Home() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {tiles.map(t => {
           const Icon = t.icon;
+          const nuevas = contadores[SECCION_DE_RUTA[t.to]] || 0;
           return (
             <Link key={t.to} to={t.to}>
-              <Card className="hover:shadow-lg transition-all hover:-translate-y-0.5 cursor-pointer h-full overflow-hidden border-2 hover:border-primary/40">
+              <Card className={`relative hover:shadow-lg transition-all hover:-translate-y-0.5 cursor-pointer h-full overflow-hidden border-2 ${nuevas ? "border-destructive/60" : "hover:border-primary/40"}`}>
+                {nuevas > 0 && (
+                  <span className="absolute top-3 right-3 min-w-[28px] h-7 px-2 rounded-full bg-destructive text-destructive-foreground text-sm font-bold flex items-center justify-center">
+                    {nuevas > 99 ? "99+" : nuevas}
+                  </span>
+                )}
                 <CardContent className="p-6">
                   <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${t.color} text-white flex items-center justify-center mb-4`}>
                     <Icon className="w-6 h-6" />
