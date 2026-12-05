@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { SECCION_DE_RUTA, useContadores } from "@/lib/novedades";
+import { useLocalRepara } from "@/lib/local";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { DescargarRespaldo } from "@/components/DescargarRespaldo";
@@ -21,6 +22,7 @@ function Home() {
   const { isAdmin, nombre, rol } = useAuth();
   const [sinLeer, setSinLeer] = useState(0);
   const contadores = useContadores(false);
+  const repara = useLocalRepara(!!rol);
   useEffect(() => {
     if (!rol || rol === "tecnico" || rol === "administrador" || rol === "encargado") return;
     (supabase as any).rpc("avisos_sin_leer").then(({ data }: any) => setSinLeer(Number(data) || 0));
@@ -31,7 +33,8 @@ function Home() {
     ? [{ to: "/app/organizacion", title: "Organización institucional", desc: "Comunicados, horarios, reglamento y empleados", icon: Users, color: "from-primary to-accent" }]
     : rol === "tecnico" ? []
     : [{ to: "/equipo", title: "Empleados", desc: "Comunicados, horarios, reglamento y protocolo", icon: Users, color: "from-primary to-accent" }];
-  const ver = (t: { to: string }) => puedeVer(rol, SECCION[t.to]);
+  // Los locales que no hacen reparaciones no ven Órdenes ni Presupuestos
+  const ver = (t: { to: string }) => puedeVer(rol, SECCION[t.to]) && (repara || !["/app/ordenes", "/app/illia"].includes(t.to));
   const tiles = [
     // Administración primero (no la ve el técnico)
     ...(rol && rol !== "tecnico" ? [{ to: "/app/administracion", title: "Administración", desc: "Avisos a los locales y promos de tarjetas", icon: Megaphone, color: "from-accent to-primary" }] : []),

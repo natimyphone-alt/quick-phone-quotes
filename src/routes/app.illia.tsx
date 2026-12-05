@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PedirPrecio } from "@/components/PedirPrecio";
+import { useLocalRepara } from "@/lib/local";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +29,7 @@ export const Route = createFileRoute("/app/illia")({
 
 // Dos solapas: el presupuesto de siempre y "Pedir precio" (lo que no aparece en el catálogo)
 function PresupuestosPage() {
+  const repara = useLocalRepara();
   const [tab, setTab] = useState("presupuesto");
   const [precarga, setPrecarga] = useState<{ marca: string; modelo: string; repuesto: string } | null>(null);
   const [pendientes, setPendientes] = useState(0);
@@ -37,6 +39,7 @@ function PresupuestosPage() {
     if (!admin) return;
     (supabase as any).rpc("precio_lista").then(({ data }: any) => setPendientes((data || []).filter((p: any) => !p.respondido_at).length));
   }, [admin, tab]);
+  if (!repara) return <p className="text-muted-foreground py-8 text-center">Este local no hace reparaciones.</p>;
   return (
     <Tabs value={tab} onValueChange={setTab} className="space-y-4 max-w-3xl mx-auto">
       <TabsList className="grid w-full grid-cols-2">

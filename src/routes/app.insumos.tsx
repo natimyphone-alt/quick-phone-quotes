@@ -38,7 +38,7 @@ function ganchoDe(local: string) {
   const n = local.toLowerCase();
   if (n.includes("roca")) return 64;
   if (n.includes("perito") || n.includes("moreno")) return 50;
-  if (n.includes("paseo") || n.includes("shopping")) return 64;
+  if (n.includes("paseo")) return 64;
   if (n.includes("avenida") || n.includes("argentina")) return 24;
   return null;
 }
@@ -53,6 +53,7 @@ function InsumosPage() {
   const [local, setLocal] = useState("");
   const [tildados, setTildados] = useState<Record<string, boolean>>({});
   const [otros, setOtros] = useState("");
+  const [ganchoNum, setGanchoNum] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [lista, setLista] = useState<any[]>([]);
   const [r, setR] = useState(0);
@@ -72,7 +73,9 @@ function InsumosPage() {
   const nombreLocal = (id: any) => locales.find(l => l.id === String(id))?.nombre || "-";
   const gancho = local ? ganchoDe(nombreLocal(local)) : null;
   const itemGancho = `Ganchos de abrochadora${gancho ? ` N° ${gancho}` : ""}`;
-  const items = [...LIMPIEZA, ...LIBRERIA, itemGancho, ...BOLSAS].filter(i => tildados[i]);
+  // Si el local no tiene un número de gancho fijo, lo escriben
+  const items = [...LIMPIEZA, ...LIBRERIA, itemGancho, ...BOLSAS].filter(i => tildados[i])
+    .map(i => (i === itemGancho && !gancho && ganchoNum.trim() ? `${i} N° ${ganchoNum.trim()}` : i));
 
   const enviar = async () => {
     if (!local) return toast.error("Elegí el local");
@@ -85,7 +88,7 @@ function InsumosPage() {
     setEnviando(false);
     if (error) return toast.error(error.message);
     toast.success("Pedido enviado");
-    setTildados({}); setOtros(""); setR(x => x + 1);
+    setTildados({}); setOtros(""); setGanchoNum(""); setR(x => x + 1);
   };
   const marcarPedido = async (id: number) => {
     const { error } = await db.rpc("insumos_marcar_pedido", { p_id: id });
@@ -124,6 +127,12 @@ function InsumosPage() {
           )}
           <Lista titulo="Limpieza" items={LIMPIEZA} />
           <Lista titulo="Librería" items={[...LIBRERIA, itemGancho]} />
+          {!gancho && tildados[itemGancho] && (
+            <div className="flex items-center gap-2 text-sm">
+              <span>N° de gancho:</span>
+              <Input className="w-24" value={ganchoNum} onChange={e => setGanchoNum(e.target.value)} placeholder="Ej: 24/6" />
+            </div>
+          )}
           <Lista titulo="Bolsas" items={BOLSAS} />
           <div className="space-y-1">
             <Label>Otros insumos</Label>

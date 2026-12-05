@@ -8,6 +8,7 @@ import { LogOut, Home, ClipboardList, History, Settings, Package, MessageSquareW
 import { BotonNotificaciones } from "@/components/BotonNotificaciones";
 import { refrescarPush, desactivarPush } from "@/lib/push";
 import { SECCION_DE_RUTA, marcarVisto, useContadores } from "@/lib/novedades";
+import { useLocalRepara } from "@/lib/local";
 
 export const Route = createFileRoute("/app")({
   ssr: false,
@@ -28,6 +29,7 @@ function AppLayout() {
   }, [user?.id, rol]);
   // Novedades sin ver: al entrar a una sección queda vista
   const contadores = useContadores(!!user && rol !== null);
+  const repara = useLocalRepara(!!user && rol !== null);
   const seccionActual = Object.entries(SECCION_DE_RUTA).find(([r]) => pathname.startsWith(r))?.[1];
   useEffect(() => {
     if (user && rol !== null && seccionActual) marcarVisto(seccionActual);
@@ -48,7 +50,7 @@ function AppLayout() {
     ...(puedeVer(rol, "pendientes") ? [{ to: "/app/reclamos", label: "Pendientes", icon: MessageSquareWarning }] : []),
     ...(puedeVer(rol, "catalogo") ? [{ to: "/app/catalogo", label: "Catálogo", icon: Package }] : []),
     ...(puedeVer(rol, "historial") ? [{ to: "/app/historial", label: "Historial", icon: History }] : []),
-    { to: "/app/ordenes", label: "Órdenes", icon: ClipboardList },
+    ...(repara ? [{ to: "/app/ordenes", label: "Órdenes", icon: ClipboardList }] : []),
     ...(puedeVer(rol, "insumos") ? [{ to: "/app/insumos", label: "Insumos", icon: ShoppingBasket }] : []),
     ...(rol && rol !== "tecnico" ? [{ to: "/app/administracion", label: "Administración", icon: Megaphone }] : []),
     // Organización institucional: los admins la administran; los demás abren el ingreso de empleados

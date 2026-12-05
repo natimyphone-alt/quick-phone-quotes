@@ -19,6 +19,7 @@ import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
 import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, Send, Trash2, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
 import { FormPedido } from "@/components/PedirPrecio";
+import { useLocalRepara } from "@/lib/local";
 
 export const Route = createFileRoute("/app/ordenes")({
   component: OrdenesPage,
@@ -237,6 +238,7 @@ const guardarVendedor = (v: string) => { try { localStorage.setItem(CLAVE_VENDED
 type Ses = { gestor: boolean; sucursalId?: string; nombre: string; esAdmin?: boolean };
 
 function OrdenesPage() {
+  const repara = useLocalRepara();
   const { user, isAdmin, nombre, sucursalId } = useAuth();
   const [rol, setRol] = useState<string | null>(null);
   const [vendedor, setVendedor] = useState("");
@@ -250,6 +252,7 @@ function OrdenesPage() {
   useEffect(() => { setVendedor(leerVendedor()); }, []);
 
   if (rol === null) return <p className="text-muted-foreground">Cargando...</p>;
+  if (!repara) return <p className="text-muted-foreground py-8 text-center">Este local no hace reparaciones.</p>;
   const gestor = isAdmin || rol === "administrador" || rol === "encargado";
   const esAdmin = isAdmin || rol === "administrador";
   if (rol === "tecnico") return <TallerSegunArea />;
