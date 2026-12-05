@@ -355,6 +355,44 @@ function Elegir({ v, on, opciones, placeholder = "Elegí" }: { v: string; on: (v
     </Select>
   );
 }
+// Varios repuestos en una misma orden (ej: módulo + flex). Se guardan juntos en "Trabajo / repuesto".
+type Rep = { desc: string; calidad: string };
+const repVacio = (): Rep => ({ desc: "", calidad: "" });
+function juntarRepuestos(rs: Rep[]) {
+  const r = rs.filter(x => x.desc.trim() || x.calidad);
+  if (r.length <= 1) return { repuesto_desc: (r[0]?.desc || "").trim(), calidad: r[0]?.calidad || "" };
+  const calidades = [...new Set(r.map(x => x.calidad).filter(Boolean))];
+  return {
+    repuesto_desc: r.map(x => x.calidad && x.calidad !== "No lleva repuesto" ? `${x.desc.trim()} (${x.calidad})` : x.desc.trim()).join(" + "),
+    calidad: calidades.length === 1 ? calidades[0] : calidades.every(c => c === "No lleva repuesto") ? "No lleva repuesto" : "Varios",
+  };
+}
+const faltanRepuestos = (rs: Rep[]) => {
+  const r = rs.filter(x => x.desc.trim() || x.calidad);
+  if (r.length === 0) return ["qué se va a hacer / repuesto", "calidad del repuesto"];
+  const f: string[] = [];
+  if (r.some(x => !x.desc.trim())) f.push("qué repuesto es cada uno");
+  if (r.some(x => !x.calidad)) f.push("calidad de cada repuesto");
+  return f;
+};
+function EditorRepuestos({ reps, setReps }: { reps: Rep[]; setReps: (r: Rep[]) => void }) {
+  const cambiar = (i: number, campo: keyof Rep, v: string) => setReps(reps.map((x, j) => (j === i ? { ...x, [campo]: v } : x)));
+  return (
+    <div className="sm:col-span-2 space-y-2">
+      <Label>Qué se va a hacer / repuesto *</Label>
+      {reps.map((x, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-2">
+          <Input className="flex-1 min-w-48" placeholder={i === 0 ? "Ej: cambio de módulo OLED A22" : "Ej: flex de carga"} value={x.desc}
+            onChange={e => cambiar(i, "desc", e.target.value)} />
+          <div className="w-44"><Elegir v={x.calidad} on={v => cambiar(i, "calidad", v)} opciones={CALIDADES} placeholder="Calidad" /></div>
+          {reps.length > 1 && <Button type="button" size="icon" variant="ghost" onClick={() => setReps(reps.filter((_, j) => j !== i))} title="Quitar"><X className="w-4 h-4" /></Button>}
+        </div>
+      ))}
+      <Button type="button" size="sm" variant="outline" onClick={() => setReps([...reps, repVacio()])}>+ Agregar repuesto</Button>
+    </div>
+  );
+}
+
 function Fotos({ fotos, setFotos, texto }: { fotos: File[]; setFotos: (f: File[]) => void; texto: string }) {
   return (
     <div className="sm:col-span-2 space-y-2">
@@ -437,6 +475,7 @@ const VACIO = {
 };
 
 function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
+  const [reps, setReps] = useState<Rep[]>([repVacio()]);
   const { user } = useAuth();
   const [f, setF] = useState({ ...VACIO, sucursal_id: ses.sucursalId || "", vendedor: ses.gestor ? ses.nombre : leerVendedor() });
   const [check, setCheck] = useState<Record<string, boolean>>({});
@@ -475,8 +514,7 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
     if (fotos.length === 0) falta.push("al menos una foto de ingreso");
     if (esRep) {
       if (aNumero(f.presupuesto) == null) falta.push("presupuesto");
-      if (vacio(f.repuesto_desc)) falta.push("qué se va a hacer / repuesto");
-      if (!f.calidad) falta.push("calidad del repuesto");
+      falta.push(...faltanRepuestos(reps));
       if (aNumero(f.sena) && !f.sena_forma_pago) falta.push("forma de pago de la seña");
     }
     if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
@@ -491,8 +529,8 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
         ingreso_checklist: check,
         fotos_ingreso: rutas,
         presupuesto: esRep ? aNumero(f.presupuesto) : null,
-        repuesto_desc: esRep ? f.repuesto_desc.trim() : null,
-        calidad: esRep ? f.calidad : null,
+        repuesto_desc: esRep ? juntarRepuestos(reps).repuesto_desc : null,
+        calidad: esRep ? juntarRepuestos(reps).calidad : null,
         sena: esRep ? aNumero(f.sena) : null,
         sena_forma_pago: esRep && aNumero(f.sena) ? f.sena_forma_pago : null,
       };
@@ -515,7 +553,7 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
 
   const otra = () => {
     setCreada(null); setFotos([]); setCheck({}); setPin(""); setPatron(""); setClientes([]);
-    setF({ ...VACIO, sucursal_id: f.sucursal_id, vendedor: f.vendedor });
+    setF({ ...VACIO, sucursal_id: f.sucursal_id, vendedor: f.vendedor }); setReps([repVacio()]);
   };
 
   if (creada) {
@@ -623,14 +661,11 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
         </div>
         {esRep && (
           <>
-            <F label="Qué se va a hacer / repuesto *" full>
-              <Input placeholder="Ej: cambio de módulo OLED A22" value={f.repuesto_desc} onChange={e => set("repuesto_desc", e.target.value)} />
-            </F>
-            <F label="Presupuesto *"><Input inputMode="decimal" placeholder="Ej: 85000" value={f.presupuesto} onChange={e => set("presupuesto", e.target.value)} /></F>
-            <F label="Calidad del repuesto *"><Elegir v={f.calidad} on={v => set("calidad", v)} opciones={CALIDADES} /></F>
+            <EditorRepuestos reps={reps} setReps={setReps} />
+            <F label="Presupuesto total *"><Input inputMode="decimal" placeholder="Ej: 85000" value={f.presupuesto} onChange={e => set("presupuesto", e.target.value)} /></F>
             <F label="Seña"><Input inputMode="decimal" placeholder="Ej: 42500" value={f.sena} onChange={e => set("sena", e.target.value)} /></F>
             <F label="Forma de pago de la seña"><Elegir v={f.sena_forma_pago} on={v => set("sena_forma_pago", v)} opciones={FORMAS_PAGO} /></F>
-            {aNumero(f.sena) && f.calidad && f.calidad !== "No lleva repuesto" ? (
+            {aNumero(f.sena) && juntarRepuestos(reps).calidad && juntarRepuestos(reps).calidad !== "No lleva repuesto" ? (
               <p className="sm:col-span-2 text-sm rounded-md border border-success bg-success/10 p-3">Con la seña, el repuesto pasa solo a la lista de <b>Repuestos a pedir</b>.</p>
             ) : null}
           </>
@@ -1014,25 +1049,24 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
 type Act = (cambios: any, ok: string) => Promise<boolean>;
 
 function Confirmar({ o, onListo, actualizar }: { o: any; onListo: () => void; actualizar: Act }) {
-  const [c, setC] = useState({ presupuesto: o.presupuesto != null ? String(o.presupuesto) : "", repuesto_desc: o.repuesto_desc || "", calidad: o.calidad || "", sena: "", sena_forma_pago: "" });
+  const [c, setC] = useState({ presupuesto: o.presupuesto != null ? String(o.presupuesto) : "", sena: "", sena_forma_pago: "" });
+  const [reps, setReps] = useState<Rep[]>([{ desc: o.repuesto_desc || "", calidad: o.calidad && o.calidad !== "Varios" ? o.calidad : "" }]);
   const ok = async () => {
     const falta: string[] = [];
     if (aNumero(c.presupuesto) == null) falta.push("presupuesto");
-    if (!c.repuesto_desc.trim()) falta.push("qué se va a hacer / repuesto");
-    if (!c.calidad) falta.push("calidad");
+    falta.push(...faltanRepuestos(reps));
     if (aNumero(c.sena) && !c.sena_forma_pago) falta.push("forma de pago de la seña");
     if (falta.length) return toast.error(`Falta completar: ${falta.join(", ")}`);
     const cambios: any = {
-      confirmada: true, tipo_ingreso: "reparacion", presupuesto: aNumero(c.presupuesto), repuesto_desc: c.repuesto_desc.trim(), calidad: c.calidad,
+      confirmada: true, tipo_ingreso: "reparacion", presupuesto: aNumero(c.presupuesto), ...juntarRepuestos(reps),
     };
     if (aNumero(c.sena)) { cambios.sena = aNumero(c.sena); cambios.sena_forma_pago = c.sena_forma_pago; }
     if (await actualizar(cambios, "Reparación confirmada")) onListo();
   };
   return (
     <Card><CardContent className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <F label="Qué se va a hacer / repuesto *" full><Input value={c.repuesto_desc} onChange={e => setC({ ...c, repuesto_desc: e.target.value })} /></F>
-      <F label="Presupuesto *"><Input inputMode="decimal" value={c.presupuesto} onChange={e => setC({ ...c, presupuesto: e.target.value })} /></F>
-      <F label="Calidad *"><Elegir v={c.calidad} on={v => setC({ ...c, calidad: v })} opciones={CALIDADES} /></F>
+      <EditorRepuestos reps={reps} setReps={setReps} />
+      <F label="Presupuesto total *"><Input inputMode="decimal" value={c.presupuesto} onChange={e => setC({ ...c, presupuesto: e.target.value })} /></F>
       <F label="Seña"><Input inputMode="decimal" value={c.sena} onChange={e => setC({ ...c, sena: e.target.value })} /></F>
       <F label="Forma de pago"><Elegir v={c.sena_forma_pago} on={v => setC({ ...c, sena_forma_pago: v })} opciones={FORMAS_PAGO} /></F>
       <p className="sm:col-span-2 text-sm text-muted-foreground">Si lleva repuesto, pasa a la lista de Repuestos a pedir.</p>
