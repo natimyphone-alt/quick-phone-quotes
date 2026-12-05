@@ -14,6 +14,7 @@ import { Plus, RefreshCw, Send, X } from "lucide-react";
 // Pedir precio de un repuesto que no aparece en el catálogo.
 // El local pide; administración responde con hasta 3 opciones.
 const db = supabase as any;
+type Precarga = { marca: string; modelo: string; repuesto: string; orden?: string };
 const REPUESTOS = ["Módulo", "Tapa", "Batería", "Placa de carga", "Pin de carga", "Cámara", "Vidrio de cámara", "Flex"];
 const CLAVE_VENDEDOR = "pendientes_vendedor";
 const plata = (n: any) => "$" + Math.round(Number(n) || 0).toLocaleString("es-AR");
@@ -44,7 +45,7 @@ const alerta = (p: any): "" | "amarillo" | "rojo" => {
   return m >= 120 ? "rojo" : m >= 60 ? "amarillo" : "";
 };
 
-export function PedirPrecio({ precarga }: { precarga?: { marca: string; modelo: string; repuesto: string } | null }) {
+export function PedirPrecio({ precarga }: { precarga?: Precarga | null }) {
   const { isAdmin, rol } = useAuth();
   const admin = isAdmin || rol === "administrador";
   const [lista, setLista] = useState<any[] | null>(null);
@@ -74,18 +75,19 @@ export function PedirPrecio({ precarga }: { precarga?: { marca: string; modelo: 
   );
 }
 
-function FormPedido({ precarga, onPedido }: { precarga?: { marca: string; modelo: string; repuesto: string } | null; onPedido: () => void }) {
+export function FormPedido({ precarga, onPedido, conTitulo = true }: { precarga?: Precarga | null; onPedido: () => void; conTitulo?: boolean }) {
   const [marca, setMarca] = useState(precarga?.marca || "");
   const [modelo, setModelo] = useState(precarga?.modelo || "");
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [libre, setLibre] = useState("");
+  const [orden, setOrden] = useState(precarga?.orden || "");
   const [g, setG] = useState(false);
   // Lo que viene de "no aparece en el catálogo" (por ejemplo, "Módulo")
-  const cargar = (p: { marca: string; modelo: string; repuesto: string }) => {
-    setMarca(p.marca); setModelo(p.modelo);
+  const cargar = (p: Precarga) => {
+    setMarca(p.marca); setModelo(p.modelo); setOrden(p.orden || "");
     if (REPUESTOS.includes(p.repuesto)) { setElegidos([p.repuesto]); setLibre(""); } else { setElegidos([]); setLibre(p.repuesto); }
   };
-  useEffect(() => { if (precarga) cargar(precarga); }, [precarga]);
+  useEffect(() => { if (precarga) cargar(precarga); }, [precarga ? JSON.stringify(precarga) : ""]);
   const tocar = (x: string) => setElegidos(e => e.includes(x) ? e.filter(y => y !== x) : [...e, x]);
   const repuesto = [elegidos.join(" + "), libre.trim()].filter(Boolean).join(" · ");
   const pedir = async () => {
@@ -94,23 +96,21 @@ function FormPedido({ precarga, onPedido }: { precarga?: { marca: string; modelo
     setG(true);
     let vendedor = "";
     try { vendedor = localStorage.getItem(CLAVE_VENDEDOR) || ""; } catch { /* sin almacenamiento */ }
-    const { error } = await db.rpc("precio_pedir", { p_marca: marca, p_modelo: modelo, p_repuesto: repuesto, p_pedido_por: vendedor });
+    const { error } = await db.rpc("precio_pedir", { p_marca: marca, p_modelo: modelo, p_repuesto: repuesto, p_pedido_por: vendedor, p_orden: orden.trim() || null });
     setG(false);
     if (error) return toast.error(error.message);
     toast.success("Pedido enviado: te avisamos cuando esté el precio");
-    setMarca(""); setModelo(""); setElegidos([]); setLibre("");
+    setMarca(""); setModelo(""); setElegidos([]); setLibre(""); setOrden("");
     onPedido();
   };
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-lg">Pedir precio</CardTitle>
-        <CardDescription>Para los repuestos que no aparecen en el catálogo.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+  const fijaOrden = !!precarga?.orden && !conTitulo;
+  const contenido = (
+      <div className="space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="space-y-1"><Label>Marca *</Label><Input value={marca} onChange={e => setMarca(e.target.value)} placeholder="Samsung" /></div>
           <div className="space-y-1"><Label>Modelo *</Label><Input value={modelo} onChange={e => setModelo(e.target.value)} placeholder="A15" /></div>
+          <div className="space-y-1"><Label>N° de orden (si es de una orden)</Label>
+            <Input value={orden} disabled={fijaOrden} onChange={e => setOrden(e.target.value.toUpperCase())} placeholder="0012R" /></div>
         </div>
         <div className="space-y-1">
           <Label>Repuestos * <span className="font-normal text-muted-foreground">(podés elegir varios)</span></Label>
@@ -128,7 +128,16 @@ function FormPedido({ precarga, onPedido }: { precarga?: { marca: string; modelo
         </div>
         {repuesto && <p className="text-sm"><b>Se pide:</b> {repuesto}</p>}
         <Button className="w-full h-11" disabled={g} onClick={pedir}><Send className="w-4 h-4 mr-1" />{g ? "Enviando..." : "Pedir precio"}</Button>
-      </CardContent>
+      </div>
+  );
+  if (!conTitulo) return contenido;
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-lg">Pedir precio</CardTitle>
+        <CardDescription>Para los repuestos que no aparecen en el catálogo, o para una orden que está en taller.</CardDescription>
+      </CardHeader>
+      <CardContent>{contenido}</CardContent>
     </Card>
   );
 }
@@ -164,6 +173,7 @@ function TarjetaPedido({ p, admin, onCambio }: { p: any; admin: boolean; onCambi
           <span className="font-semibold text-base">{p.marca} {p.modelo}</span>
           <Badge variant="outline">{p.repuesto}</Badge>
           {p.local && <Badge variant="outline">{p.local}</Badge>}
+          {p.orden_numero && <Badge className="bg-primary text-primary-foreground">Orden {p.orden_numero}</Badge>}
           {p.respondido_at ? <Badge className="bg-success text-success-foreground">Respondido</Badge> : <Badge className="bg-warning text-warning-foreground">Esperando precio</Badge>}
           {esNuevo(p.created_at, p.respondido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
         </div>

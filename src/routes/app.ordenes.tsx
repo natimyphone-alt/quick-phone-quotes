@@ -18,6 +18,7 @@ import { useEsNuevo } from "@/lib/novedades";
 import { comprimirImagen, subirFoto, urlsFotos } from "@/lib/fotos";
 import { Camera, CheckCircle2, KeyRound, MessageCircle, Printer, RefreshCw, Search, Send, Trash2, X } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
+import { FormPedido } from "@/components/PedirPrecio";
 
 export const Route = createFileRoute("/app/ordenes")({
   component: OrdenesPage,
@@ -779,6 +780,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
   const [eventos, setEventos] = useState<any[]>([]);
   const [urls, setUrls] = useState<string[]>([]);
   const [urlsTec, setUrlsTec] = useState<string[]>([]);
+  const [pidiendo, setPidiendo] = useState(false);
   const [modo, setModo] = useState<"" | "confirmar" | "terminar" | "entregar" | "clave">("");
   const [diag, setDiag] = useState(orden.diagnostico || "");
   const [clave, setClave] = useState<any>(null);
@@ -828,6 +830,18 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
       <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Orden {o.numero} · {equipoDe(o)}{o.area ? ` · ${AREA_TXT[o.area]}` : ""}</DialogTitle></DialogHeader>
         {o.area === "pc" && <PresupuestoPCLocal o={o} onCambio={leer} />}
+        {o.estado === "en_taller" && (
+          pidiendo ? (
+            <div className="rounded-md border-2 border-primary p-3 space-y-2">
+              <div className="flex items-center justify-between"><b>Pedir precio para esta orden</b>
+                <Button size="sm" variant="ghost" onClick={() => setPidiendo(false)}><X className="w-4 h-4" /></Button></div>
+              <FormPedido conTitulo={false} precarga={{ marca: o.equipo_marca || "", modelo: o.equipo_modelo || "", repuesto: "", orden: o.numero }}
+                onPedido={() => { setPidiendo(false); leer(); }} />
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" className="w-fit" onClick={() => setPidiendo(true)}>Pedir precio de un repuesto</Button>
+          )
+        )}
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap gap-2">
             <Badge>{o.estado === "en_taller" ? "En taller" : o.estado === "terminada" ? "Terminada" : "Entregada"}</Badge>
