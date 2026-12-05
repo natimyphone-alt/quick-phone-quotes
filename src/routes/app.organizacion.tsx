@@ -264,11 +264,13 @@ function validarTramos(tramos: Tramo[]) {
 function Horarios({ empleados, locales }: { empleados: Empleado[]; locales: Local[] }) {
   return (
     <Tabs defaultValue="empleado" className="pt-2">
-      <TabsList className="grid w-full grid-cols-2">
+      <TabsList className="grid w-full grid-cols-3">
         <TabsTrigger value="empleado">Por empleado</TabsTrigger>
+        <TabsTrigger value="todos">Semana de todos</TabsTrigger>
         <TabsTrigger value="local">Por local</TabsTrigger>
       </TabsList>
       <TabsContent value="empleado"><HorarioEmpleado empleados={empleados} locales={locales} /></TabsContent>
+      <TabsContent value="todos"><SemanaTodos /></TabsContent>
       <TabsContent value="local"><HorarioLocal locales={locales} /></TabsContent>
     </Tabs>
   );
@@ -439,7 +441,88 @@ function HorarioEmpleado({ empleados, locales }: { empleados: Empleado[]; locale
           </Card>
         </>
       )}
+      {/* Cómo va quedando la semana de todos (se actualiza al guardar) */}
+      <SemanaTodos resaltar={emp} recarga={r} />
     </div>
+  );
+}
+
+// Grilla semanal: un renglón por empleado y una columna por día
+const COLORES_LOCAL = [
+  "bg-sky-100 text-sky-900 border-sky-300", "bg-amber-100 text-amber-900 border-amber-300",
+  "bg-emerald-100 text-emerald-900 border-emerald-300", "bg-rose-100 text-rose-900 border-rose-300",
+  "bg-violet-100 text-violet-900 border-violet-300", "bg-lime-100 text-lime-900 border-lime-300",
+  "bg-orange-100 text-orange-900 border-orange-300",
+];
+function SemanaTodos({ resaltar, recarga = 0 }: { resaltar?: string; recarga?: number }) {
+  const [lunes, setLunes] = useState(() => lunesDe(new Date()));
+  const [filas, setFilas] = useState<FilaHorario[] | null>(null);
+  useEffect(() => {
+    db.rpc("org_horarios", { p_desde: iso(lunes), p_hasta: iso(sumarDias(lunes, 6)) })
+      .then(({ data, error }: any) => { if (error) toast.error(error.message); setFilas(data || []); });
+  }, [lunes, recarga]);
+  const fechas = Array.from({ length: 7 }, (_, i) => iso(sumarDias(lunes, i)));
+  const hoy = iso(new Date());
+  const empleados = [...new Map((filas || []).map(f => [f.empleado_id, f.empleado])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const localesUsados = [...new Map((filas || []).filter(f => f.sucursal_id).map(f => [String(f.sucursal_id), f.sucursal || ""])).entries()];
+  const color = (id: any) => COLORES_LOCAL[Math.max(0, localesUsados.findIndex(([x]) => x === String(id))) % COLORES_LOCAL.length];
+  const celda = (emp: string, f: string) => (filas || []).filter(x => x.empleado_id === emp && x.fecha === f);
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-lg">Semana de todos</CardTitle>
+          <div className="flex items-center gap-1">
+            <Button size="icon" variant="outline" onClick={() => setLunes(l => sumarDias(l, -7))}><ChevronLeft className="w-4 h-4" /></Button>
+            <span className="text-sm px-2">Semana del {diaTxt(iso(lunes)).split(" ")[1]}</span>
+            <Button size="icon" variant="outline" onClick={() => setLunes(l => sumarDias(l, 7))}><ChevronRight className="w-4 h-4" /></Button>
+          </div>
+        </div>
+        {localesUsados.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-1">
+            {localesUsados.map(([id, nombre]) => <span key={id} className={`text-xs border rounded px-1.5 py-0.5 ${color(id)}`}>{nombre}</span>)}
+            <span className="text-xs text-muted-foreground ml-1">· con borde punteado: cambio puntual</span>
+          </div>
+        )}
+      </CardHeader>
+      <CardContent>
+        {filas === null ? <p className="text-sm text-muted-foreground">Cargando...</p>
+          : empleados.length === 0 ? <p className="text-sm text-muted-foreground">Todavía no hay empleados cargados.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse min-w-[760px]">
+              <thead>
+                <tr>
+                  <th className="sticky left-0 bg-card border px-2 py-1 text-left">Empleado</th>
+                  {fechas.map(f => <th key={f} className={`border px-1 py-1 ${f === hoy ? "bg-primary/10" : ""}`}>{diaTxt(f)}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {empleados.map(([id, nombre]) => (
+                  <tr key={id} className={id === resaltar ? "bg-primary/5" : ""}>
+                    <td className={`sticky left-0 bg-card border px-2 py-1 font-medium whitespace-nowrap ${id === resaltar ? "text-primary" : ""}`}>{nombre}</td>
+                    {fechas.map(f => {
+                      const ts = celda(id, f);
+                      const franco = ts.length === 0 || ts.every(t => t.franco);
+                      return (
+                        <td key={f} className={`border p-1 align-top ${f === hoy ? "bg-primary/5" : ""}`}>
+                          {franco ? <span className={`text-muted-foreground ${ts.some(t => t.cambio) ? "border border-dashed rounded px-1" : ""}`}>Franco</span>
+                            : ts.filter(t => !t.franco).map((t, i) => (
+                              <div key={i} className={`border rounded px-1 mb-0.5 ${color(t.sucursal_id)} ${t.cambio ? "border-dashed border-2" : ""}`}
+                                title={t.nota || undefined}>
+                                {hora(t.entrada)}–{hora(t.salida)} <span className="opacity-80">{t.sucursal}</span>
+                              </div>
+                            ))}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
