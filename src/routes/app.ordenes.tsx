@@ -145,6 +145,41 @@ async function subirFotos(files: File[], carpeta: string) {
 
 type Local = { id: string; nombre: string };
 let localesCache: Promise<Local[]> | null = null;
+// Pestañas por local (para administradores y encargados), con cuántas órdenes hay en taller en cada uno
+function PestanasLocales({ valor, onCambio, recarga }: { valor: string; onCambio: (v: string) => void; recarga: number }) {
+  const [locales, setLocales] = useState<Local[]>([]);
+  const [sinRepa, setSinRepa] = useState<string[]>([]);
+  const [enTaller, setEnTaller] = useState<Record<string, number>>({});
+  useEffect(() => {
+    cargarLocales().then(setLocales);
+    // Los locales que no hacen reparaciones no tienen pestaña
+    db.from("sucursales").select("id, hace_reparaciones").then(({ data, error }: any) => {
+      if (!error) setSinRepa((data || []).filter((x: any) => x.hace_reparaciones === false).map((x: any) => String(x.id)));
+    });
+  }, []);
+  useEffect(() => {
+    db.from("ordenes").select("sucursal_id").eq("estado", "en_taller").limit(1000).then(({ data }: any) => {
+      const c: Record<string, number> = {};
+      for (const o of data || []) c[String(o.sucursal_id)] = (c[String(o.sucursal_id)] || 0) + 1;
+      setEnTaller(c);
+    });
+  }, [recarga]);
+  const visibles = locales.filter(l => !sinRepa.includes(l.id));
+  const total = Object.values(enTaller).reduce((a, b) => a + b, 0);
+  const pestana = (v: string, l: string, n: number) => (
+    <button key={v || "todos"} type="button" onClick={() => onCambio(v)}
+      className={`px-3 py-2 rounded-md text-sm font-medium border-2 whitespace-nowrap ${valor === v ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"}`}>
+      {l}{n > 0 && <span className={`ml-1.5 text-xs rounded-full px-1.5 ${valor === v ? "bg-white/25" : "bg-muted"}`}>{n}</span>}
+    </button>
+  );
+  return (
+    <div className="flex gap-2 overflow-x-auto pb-1">
+      {pestana("", "Todos los locales", total)}
+      {visibles.map(l => pestana(l.id, l.nombre, enTaller[l.id] || 0))}
+    </div>
+  );
+}
+
 function cargarLocales(): Promise<Local[]> {
   if (!localesCache) {
     localesCache = (db.rpc("reclamos_sucursales") as Promise<any>).then(({ data, error }: any) => {
@@ -235,10 +270,11 @@ const CLAVE_VENDEDOR = "pendientes_vendedor";
 const leerVendedor = () => { try { return localStorage.getItem(CLAVE_VENDEDOR) || ""; } catch { return ""; } };
 const guardarVendedor = (v: string) => { try { localStorage.setItem(CLAVE_VENDEDOR, v); } catch { /* sin almacenamiento */ } };
 
-type Ses = { gestor: boolean; sucursalId?: string; nombre: string; esAdmin?: boolean };
+type Ses = { gestor: boolean; sucursalId?: string; nombre: string; esAdmin?: boolean; filtroLocal?: string };
 
 function OrdenesPage() {
   const repara = useLocalRepara();
+  const [filtroLocal, setFiltroLocal] = useState("");
   const { user, isAdmin, nombre, sucursalId } = useAuth();
   const [rol, setRol] = useState<string | null>(null);
   const [vendedor, setVendedor] = useState("");
@@ -259,7 +295,7 @@ function OrdenesPage() {
   if (!gestor && !sucursalId) return <p className="text-destructive py-8 text-center">Este usuario no tiene un local asignado.</p>;
 
   const ses: Ses = gestor
-    ? { gestor, esAdmin, nombre: nombre || "Encargado" }
+    ? { gestor, esAdmin, nombre: nombre || "Encargado", filtroLocal }
     : { gestor, sucursalId: String(sucursalId), nombre: vendedor || nombre || "Vendedor" };
   const recargar = () => setRecarga(r => r + 1);
 
@@ -277,6 +313,7 @@ function OrdenesPage() {
           </div>
         )}
       </div>
+      {gestor && <PestanasLocales valor={filtroLocal} onCambio={setFiltroLocal} recarga={recarga} />}
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className={`grid w-full h-auto gap-1 grid-cols-3 ${esAdmin ? "sm:grid-cols-4" : "sm:grid-cols-5"}`}>
           <TabsTrigger value="nueva">Nueva</TabsTrigger>
@@ -632,6 +669,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
     let q = db.from("ordenes").select("*").eq("estado", estado)
       .order(estado === "entregada" ? "entregada_at" : "created_at", { ascending: estado !== "en_taller" ? false : true }).limit(300);
     if (!todos && ses.sucursalId) q = q.eq("sucursal_id", ses.sucursalId);
+    if (ses.filtroLocal) q = q.eq("sucursal_id", ses.filtroLocal);
     if (area) q = q.eq("area", area);
     const t = limpiar(texto);
     if (t) q = q.or(`numero.ilike.%${t}%,cliente_nombre.ilike.%${t}%,cliente_telefono.ilike.%${t}%,equipo_modelo.ilike.%${t}%,equipo_serie.ilike.%${t}%`);
@@ -640,7 +678,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
       setLista(data || []);
       setCargando(false);
     });
-  }, [estado, texto, todos, area, recarga, r]);
+  }, [estado, texto, todos, area, recarga, r, ses.filtroLocal]);
 
   return (
     <div className="space-y-3">
@@ -727,8 +765,9 @@ function Repuestos({ ses, recarga, onCambio }: { ses: Ses; recarga: number; onCa
       .in("repuesto_estado", verLlegados ? ["llego"] : ["a_pedir", "pedido", "en_camino"])
       .neq("estado", "entregada").order("confirmada_at", { ascending: !verLlegados }).limit(200);
     if (!ses.gestor && ses.sucursalId) q = q.eq("sucursal_id", ses.sucursalId);
+    if (ses.filtroLocal) q = q.eq("sucursal_id", ses.filtroLocal);
     q.then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
-  }, [recarga, r, verLlegados]);
+  }, [recarga, r, verLlegados, ses.filtroLocal]);
   const cambiar = async (o: any, estado: string) => {
     const { error } = await db.from("ordenes").update({ repuesto_estado: estado, repuesto_proveedor: prov[o.id] || o.repuesto_proveedor || null }).eq("id", o.id);
     if (error) return toast.error(error.message);
