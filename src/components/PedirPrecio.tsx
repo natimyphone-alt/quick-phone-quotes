@@ -14,7 +14,7 @@ import { Plus, RefreshCw, Send, X } from "lucide-react";
 // Pedir precio de un repuesto que no aparece en el catálogo.
 // El local pide; administración responde con hasta 3 opciones.
 const db = supabase as any;
-const REPUESTOS = ["Módulo", "Batería", "Pin de carga", "Tapa", "Cámara", "Otro"];
+const REPUESTOS = ["Módulo", "Tapa", "Batería", "Placa de carga", "Pin de carga", "Cámara", "Vidrio de cámara", "Flex"];
 const CLAVE_VENDEDOR = "pendientes_vendedor";
 const plata = (n: any) => "$" + Math.round(Number(n) || 0).toLocaleString("es-AR");
 const fechaHora = (s?: string | null) =>
@@ -77,16 +77,20 @@ export function PedirPrecio({ precarga }: { precarga?: { marca: string; modelo: 
 function FormPedido({ precarga, onPedido }: { precarga?: { marca: string; modelo: string; repuesto: string } | null; onPedido: () => void }) {
   const [marca, setMarca] = useState(precarga?.marca || "");
   const [modelo, setModelo] = useState(precarga?.modelo || "");
-  const [rep, setRep] = useState(precarga?.repuesto || "");
-  const [otro, setOtro] = useState("");
+  const [elegidos, setElegidos] = useState<string[]>([]);
+  const [libre, setLibre] = useState("");
   const [g, setG] = useState(false);
-  useEffect(() => {
-    if (!precarga) return;
-    setMarca(precarga.marca); setModelo(precarga.modelo); setRep(precarga.repuesto);
-  }, [precarga]);
-  const repuesto = rep === "Otro" ? otro.trim() : rep;
+  // Lo que viene de "no aparece en el catálogo" (por ejemplo, "Módulo")
+  const cargar = (p: { marca: string; modelo: string; repuesto: string }) => {
+    setMarca(p.marca); setModelo(p.modelo);
+    if (REPUESTOS.includes(p.repuesto)) { setElegidos([p.repuesto]); setLibre(""); } else { setElegidos([]); setLibre(p.repuesto); }
+  };
+  useEffect(() => { if (precarga) cargar(precarga); }, [precarga]);
+  const tocar = (x: string) => setElegidos(e => e.includes(x) ? e.filter(y => y !== x) : [...e, x]);
+  const repuesto = [elegidos.join(" + "), libre.trim()].filter(Boolean).join(" · ");
   const pedir = async () => {
-    if (!marca.trim() || !modelo.trim() || !repuesto) return toast.error("Completá marca, modelo y repuesto");
+    if (!marca.trim() || !modelo.trim()) return toast.error("Completá marca y modelo");
+    if (!repuesto) return toast.error("Elegí o escribí qué repuesto necesitás");
     setG(true);
     let vendedor = "";
     try { vendedor = localStorage.getItem(CLAVE_VENDEDOR) || ""; } catch { /* sin almacenamiento */ }
@@ -94,7 +98,7 @@ function FormPedido({ precarga, onPedido }: { precarga?: { marca: string; modelo
     setG(false);
     if (error) return toast.error(error.message);
     toast.success("Pedido enviado: te avisamos cuando esté el precio");
-    setMarca(""); setModelo(""); setRep(""); setOtro("");
+    setMarca(""); setModelo(""); setElegidos([]); setLibre("");
     onPedido();
   };
   return (
@@ -109,16 +113,20 @@ function FormPedido({ precarga, onPedido }: { precarga?: { marca: string; modelo
           <div className="space-y-1"><Label>Modelo *</Label><Input value={modelo} onChange={e => setModelo(e.target.value)} placeholder="A15" /></div>
         </div>
         <div className="space-y-1">
-          <Label>Repuesto *</Label>
+          <Label>Repuestos * <span className="font-normal text-muted-foreground">(podés elegir varios)</span></Label>
           <div className="flex flex-wrap gap-2">
             {REPUESTOS.map(x => (
-              <Button key={x} type="button" size="sm" variant={rep === x ? "default" : "outline"} onClick={() => setRep(x)}>{x}</Button>
+              <Button key={x} type="button" size="sm" variant={elegidos.includes(x) ? "default" : "outline"} onClick={() => tocar(x)}>
+                {elegidos.includes(x) ? "✓ " : ""}{x}
+              </Button>
             ))}
           </div>
-          {(rep === "Otro" || (rep && !REPUESTOS.includes(rep))) && (
-            <Input className="mt-2" value={rep === "Otro" ? otro : rep} onChange={e => rep === "Otro" ? setOtro(e.target.value) : setRep(e.target.value)} placeholder="¿Qué repuesto?" />
-          )}
         </div>
+        <div className="space-y-1">
+          <Label>Otro repuesto o aclaración</Label>
+          <Input value={libre} onChange={e => setLibre(e.target.value)} placeholder="Ej: módulo con marco, color azul, botón de encendido" />
+        </div>
+        {repuesto && <p className="text-sm"><b>Se pide:</b> {repuesto}</p>}
         <Button className="w-full h-11" disabled={g} onClick={pedir}><Send className="w-4 h-4 mr-1" />{g ? "Enviando..." : "Pedir precio"}</Button>
       </CardContent>
     </Card>
