@@ -355,6 +355,50 @@ function Elegir({ v, on, opciones, placeholder = "Elegí" }: { v: string; on: (v
     </Select>
   );
 }
+// Registrar una seña en una orden ya cargada (si había un repuesto sin pedir, pasa a Repuestos a pedir)
+function RegistrarSena({ o, autor, onListo }: { o: any; autor: string; onListo: () => void }) {
+  const [abierto, setAbierto] = useState(false);
+  const [monto, setMonto] = useState("");
+  const [forma, setForma] = useState("");
+  const [g, setG] = useState(false);
+  const faltaSena = !!o.repuesto_desc && !!o.calidad && o.calidad !== "No lleva repuesto" && (o.repuesto_falta_sena || !o.repuesto_estado);
+  const guardar = async () => {
+    if (!(Number(monto) > 0)) return toast.error("Poné el monto de la seña");
+    if (!forma) return toast.error("Elegí la forma de pago");
+    setG(true);
+    const { data, error } = await db.rpc("orden_registrar_sena", { p_id: o.id, p_monto: Number(monto), p_forma: forma, p_autor: autor });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success(data === "a_pedir" ? "Seña registrada: el repuesto pasó a Repuestos a pedir" : "Seña registrada");
+    setAbierto(false); setMonto(""); setForma("");
+    onListo();
+  };
+  return (
+    <div className="space-y-2">
+      {faltaSena && (
+        <div className="rounded-md border-2 border-warning bg-warning/10 px-3 py-2 text-sm">
+          <b>Falta la seña:</b> el repuesto todavía no se pidió. Cuando el cliente deje la seña, registrala acá.
+        </div>
+      )}
+      {!abierto ? (
+        <Button size="sm" variant={faltaSena ? "default" : "outline"} className="w-fit" onClick={() => setAbierto(true)}>Registrar seña</Button>
+      ) : (
+        <div className="rounded-md border-2 border-primary p-3 space-y-2 text-sm">
+          <div className="flex items-center justify-between"><b>Registrar seña · Orden {o.numero}</b>
+            <Button size="sm" variant="ghost" onClick={() => setAbierto(false)}><X className="w-4 h-4" /></Button></div>
+          {o.sena ? <div className="text-muted-foreground">Ya dejó {plata(o.sena)} ({o.sena_forma_pago || "-"}): esta se suma.</div> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Monto $</span>
+            <Input className="w-32" inputMode="numeric" value={monto} onChange={e => setMonto(e.target.value.replace(/[^\d]/g, ""))} />
+            <div className="w-44"><Elegir v={forma} on={setForma} opciones={FORMAS_PAGO} placeholder="Forma de pago" /></div>
+          </div>
+          <Button disabled={g} onClick={guardar}>{g ? "Guardando..." : "Guardar seña"}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Agregar un repuesto a una orden que ya está en taller (vuelve a "Repuestos a pedir")
 function AgregarRepuesto({ o, autor, onListo }: { o: any; autor: string; onListo: () => void }) {
   const [abierto, setAbierto] = useState(false);
@@ -979,6 +1023,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
           )
         )}
         {o.estado === "en_taller" && <AgregarRepuesto o={o} autor={ses.nombre} onListo={() => { leer(); onCambio(); }} />}
+        {o.estado === "en_taller" && <RegistrarSena o={o} autor={ses.nombre} onListo={() => { leer(); onCambio(); }} />}
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap gap-2">
             <Badge>{o.estado === "en_taller" ? "En taller" : o.estado === "terminada" ? "Terminada" : "Entregada"}</Badge>
