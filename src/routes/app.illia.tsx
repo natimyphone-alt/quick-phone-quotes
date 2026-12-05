@@ -1,6 +1,8 @@
 import { SoloSi } from "@/components/SoloSi";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PedirPrecio } from "@/components/PedirPrecio";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,12 +23,38 @@ import { toast } from "sonner";
 import { FileDown, Save, Search, Check, Loader2 } from "lucide-react";
 
 export const Route = createFileRoute("/app/illia")({
-  component: () => <SoloSi seccion="presupuestos"><IlliaPage /></SoloSi>,
+  component: () => <SoloSi seccion="presupuestos"><PresupuestosPage /></SoloSi>,
 });
+
+// Dos solapas: el presupuesto de siempre y "Pedir precio" (lo que no aparece en el catálogo)
+function PresupuestosPage() {
+  const [tab, setTab] = useState("presupuesto");
+  const [precarga, setPrecarga] = useState<{ marca: string; modelo: string; repuesto: string } | null>(null);
+  const [pendientes, setPendientes] = useState(0);
+  const { isAdmin, rol } = useAuth();
+  const admin = isAdmin || rol === "administrador";
+  useEffect(() => {
+    if (!admin) return;
+    (supabase as any).rpc("precio_lista").then(({ data }: any) => setPendientes((data || []).filter((p: any) => !p.respondido_at).length));
+  }, [admin, tab]);
+  return (
+    <Tabs value={tab} onValueChange={setTab} className="space-y-4 max-w-3xl mx-auto">
+      <TabsList className="grid w-full grid-cols-2">
+        <TabsTrigger value="presupuesto">Presupuesto</TabsTrigger>
+        <TabsTrigger value="precio">Pedir precio{admin && pendientes > 0 ? ` (${pendientes})` : ""}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="presupuesto">
+        <IlliaPage onPedirPrecio={(marca, modelo, repuesto) => { setPrecarga({ marca, modelo, repuesto }); setTab("precio"); }} />
+      </TabsContent>
+      <TabsContent value="precio"><PedirPrecio precarga={precarga} /></TabsContent>
+    </Tabs>
+  );
+}
 
 type TipoReparacion = "Módulo" | "Batería";
 
-function IlliaPage() {
+function IlliaPage({ onPedirPrecio }: { onPedirPrecio: (marca: string, modelo: string, repuesto: string) => void }) {
+  const [sinResultados, setSinResultados] = useState(false);
   const { user, sucursalId, nombre, isAdmin } = useAuth();
   const [form, setForm] = useState({
     marca: "",
@@ -50,6 +78,7 @@ function IlliaPage() {
     setSeleccionada(null);
     setSaved(null);
     setPrecioMercado(0);
+    setSinResultados(false);
   };
 
   const buscarPrecioEnTabla = async (marca: string, modelo: string): Promise<number> => {
@@ -139,6 +168,7 @@ function IlliaPage() {
 
     if (resultados.length === 0) {
       toast.error("Sin coincidencias en el catálogo");
+      setSinResultados(true);
       return;
     }
 
@@ -296,6 +326,15 @@ function IlliaPage() {
           </div>
         </CardContent>
       </Card>
+
+      {sinResultados && (
+        <Card className="border-2 border-warning">
+          <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm"><b>No aparece en el catálogo.</b> Pedí el precio y te avisamos cuando esté.</div>
+            <Button onClick={() => onPedirPrecio(form.marca, form.modelo, form.tipo_reparacion)}>Pedir precio de este repuesto</Button>
+          </CardContent>
+        </Card>
+      )}
 
       {precioMercado > 0 && (
         <p className="text-sm text-muted-foreground text-center">

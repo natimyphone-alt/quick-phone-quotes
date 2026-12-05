@@ -12,6 +12,7 @@ export const SECCION_DE_RUTA: Record<string, string> = {
   "/app/insumos": "insumos",
   "/app/administracion": "administracion",
   "/app/organizacion": "organizacion",
+  "/app/illia": "presupuestos",
 };
 
 let contadores: Record<string, number> = {};

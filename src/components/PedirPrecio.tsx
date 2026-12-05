@@ -1,0 +1,194 @@
+import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/use-auth";
+import { useEsNuevo } from "@/lib/novedades";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "sonner";
+import { Plus, RefreshCw, Send, X } from "lucide-react";
+
+// Pedir precio de un repuesto que no aparece en el catálogo.
+// El local pide; administración responde con hasta 3 opciones.
+const db = supabase as any;
+const REPUESTOS = ["Módulo", "Batería", "Pin de carga", "Tapa", "Cámara", "Otro"];
+const CLAVE_VENDEDOR = "pendientes_vendedor";
+const plata = (n: any) => "$" + Math.round(Number(n) || 0).toLocaleString("es-AR");
+const fechaHora = (s?: string | null) =>
+  s ? new Date(s).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
+
+// Minutos de horario de proveedores (lun-vie 9-17, sáb 9-13) desde que se pidió
+function minutosHabiles(desde: string, hasta = new Date()) {
+  let total = 0;
+  const d = new Date(desde);
+  const dia = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  while (dia.getTime() <= hasta.getTime()) {
+    const dow = dia.getDay();
+    if (dow !== 0) {
+      const abre = new Date(dia); abre.setHours(9, 0, 0, 0);
+      const cierra = new Date(dia); cierra.setHours(dow === 6 ? 13 : 17, 0, 0, 0);
+      const ini = Math.max(abre.getTime(), d.getTime());
+      const fin = Math.min(cierra.getTime(), hasta.getTime());
+      if (fin > ini) total += (fin - ini) / 60000;
+    }
+    dia.setDate(dia.getDate() + 1);
+  }
+  return total;
+}
+const alerta = (p: any): "" | "amarillo" | "rojo" => {
+  if (p.respondido_at) return "";
+  const m = minutosHabiles(p.created_at);
+  return m >= 120 ? "rojo" : m >= 60 ? "amarillo" : "";
+};
+
+export function PedirPrecio({ precarga }: { precarga?: { marca: string; modelo: string; repuesto: string } | null }) {
+  const { isAdmin, rol } = useAuth();
+  const admin = isAdmin || rol === "administrador";
+  const [lista, setLista] = useState<any[] | null>(null);
+  const [r, setR] = useState(0);
+  const [ahora, setAhora] = useState(0);
+  useEffect(() => {
+    db.rpc("precio_lista").then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [r]);
+  // Los colores se recalculan solos cada minuto
+  useEffect(() => { const t = setInterval(() => setAhora(x => x + 1), 60000); return () => clearInterval(t); }, []);
+  const pendientes = (lista || []).filter(p => !p.respondido_at);
+  const respondidos = (lista || []).filter(p => p.respondido_at);
+  return (
+    <div className="space-y-4" data-t={ahora}>
+      {!admin && <FormPedido precarga={precarga} onPedido={() => setR(x => x + 1)} />}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">{admin ? `Sin responder (${pendientes.length})` : "Mis pedidos"}</h2>
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Los precios se pasan de lunes a viernes de 9 a 17 hs y los sábados de 9 a 13 hs. Fuera de ese horario se responden el siguiente día hábil.</p>
+      {lista === null && <p className="text-muted-foreground">Cargando...</p>}
+      {lista && lista.length === 0 && <p className="text-sm text-muted-foreground">No hay pedidos de precio.</p>}
+      {pendientes.map(p => <TarjetaPedido key={p.id} p={p} admin={admin} onCambio={() => setR(x => x + 1)} />)}
+      {respondidos.length > 0 && admin && <h2 className="text-lg font-semibold pt-2">Respondidos</h2>}
+      {respondidos.map(p => <TarjetaPedido key={p.id} p={p} admin={admin} onCambio={() => setR(x => x + 1)} />)}
+    </div>
+  );
+}
+
+function FormPedido({ precarga, onPedido }: { precarga?: { marca: string; modelo: string; repuesto: string } | null; onPedido: () => void }) {
+  const [marca, setMarca] = useState(precarga?.marca || "");
+  const [modelo, setModelo] = useState(precarga?.modelo || "");
+  const [rep, setRep] = useState(precarga?.repuesto || "");
+  const [otro, setOtro] = useState("");
+  const [g, setG] = useState(false);
+  useEffect(() => {
+    if (!precarga) return;
+    setMarca(precarga.marca); setModelo(precarga.modelo); setRep(precarga.repuesto);
+  }, [precarga]);
+  const repuesto = rep === "Otro" ? otro.trim() : rep;
+  const pedir = async () => {
+    if (!marca.trim() || !modelo.trim() || !repuesto) return toast.error("Completá marca, modelo y repuesto");
+    setG(true);
+    let vendedor = "";
+    try { vendedor = localStorage.getItem(CLAVE_VENDEDOR) || ""; } catch { /* sin almacenamiento */ }
+    const { error } = await db.rpc("precio_pedir", { p_marca: marca, p_modelo: modelo, p_repuesto: repuesto, p_pedido_por: vendedor });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Pedido enviado: te avisamos cuando esté el precio");
+    setMarca(""); setModelo(""); setRep(""); setOtro("");
+    onPedido();
+  };
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-lg">Pedir precio</CardTitle>
+        <CardDescription>Para los repuestos que no aparecen en el catálogo.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1"><Label>Marca *</Label><Input value={marca} onChange={e => setMarca(e.target.value)} placeholder="Samsung" /></div>
+          <div className="space-y-1"><Label>Modelo *</Label><Input value={modelo} onChange={e => setModelo(e.target.value)} placeholder="A15" /></div>
+        </div>
+        <div className="space-y-1">
+          <Label>Repuesto *</Label>
+          <div className="flex flex-wrap gap-2">
+            {REPUESTOS.map(x => (
+              <Button key={x} type="button" size="sm" variant={rep === x ? "default" : "outline"} onClick={() => setRep(x)}>{x}</Button>
+            ))}
+          </div>
+          {(rep === "Otro" || (rep && !REPUESTOS.includes(rep))) && (
+            <Input className="mt-2" value={rep === "Otro" ? otro : rep} onChange={e => rep === "Otro" ? setOtro(e.target.value) : setRep(e.target.value)} placeholder="¿Qué repuesto?" />
+          )}
+        </div>
+        <Button className="w-full h-11" disabled={g} onClick={pedir}><Send className="w-4 h-4 mr-1" />{g ? "Enviando..." : "Pedir precio"}</Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function TarjetaPedido({ p, admin, onCambio }: { p: any; admin: boolean; onCambio: () => void }) {
+  const esNuevo = useEsNuevo("presupuestos");
+  const a = alerta(p);
+  const [ops, setOps] = useState<{ calidad: string; precio: string }[]>([{ calidad: "", precio: "" }]);
+  const [comentario, setComentario] = useState("");
+  const [g, setG] = useState(false);
+  const responder = async () => {
+    const validas = ops.filter(o => o.calidad.trim() || o.precio);
+    if (validas.some(o => !(Number(o.precio) > 0))) return toast.error("Poné el precio de cada opción");
+    if (validas.length === 0 && !comentario.trim()) return toast.error("Cargá al menos un precio o un comentario");
+    setG(true);
+    const { error } = await db.rpc("precio_responder", {
+      p_id: p.id, p_opciones: validas.map(o => ({ calidad: o.calidad.trim(), precio: Number(o.precio) })), p_comentario: comentario,
+    });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success(`Respondido: le avisamos a ${p.local || "el local"}`);
+    onCambio();
+  };
+  return (
+    <Card className={a === "rojo" ? "border-2 border-destructive bg-destructive/5" : a === "amarillo" ? "border-2 border-warning bg-warning/10" : ""}>
+      <CardContent className="p-3 space-y-2 text-sm">
+        {a && (
+          <div className={`rounded-md px-3 py-1.5 font-semibold ${a === "rojo" ? "bg-destructive text-destructive-foreground" : "bg-warning text-warning-foreground"}`}>
+            {a === "rojo" ? "Sin responder hace más de 2 horas" : "Sin responder hace más de 1 hora"}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-base">{p.marca} {p.modelo}</span>
+          <Badge variant="outline">{p.repuesto}</Badge>
+          {p.local && <Badge variant="outline">{p.local}</Badge>}
+          {p.respondido_at ? <Badge className="bg-success text-success-foreground">Respondido</Badge> : <Badge className="bg-warning text-warning-foreground">Esperando precio</Badge>}
+          {esNuevo(p.created_at, p.respondido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
+        </div>
+        <div className="text-xs text-muted-foreground">Pedido {fechaHora(p.created_at)}{p.pedido_por ? ` · ${p.pedido_por}` : ""}</div>
+
+        {p.respondido_at && (
+          <div className="rounded-md border p-2 space-y-1 bg-muted/40">
+            {(p.opciones || []).map((o: any, i: number) => (
+              <div key={i} className="flex justify-between gap-2"><span>{o.calidad || `Opción ${i + 1}`}</span><b>{plata(o.precio)}</b></div>
+            ))}
+            {p.comentario && <div className="italic">{p.comentario}</div>}
+            <div className="text-xs text-muted-foreground">Respondido {fechaHora(p.respondido_at)}{p.respondido_por ? ` · ${p.respondido_por}` : ""}</div>
+          </div>
+        )}
+
+        {admin && !p.respondido_at && (
+          <div className="space-y-2 pt-1">
+            {ops.map((o, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2">
+                <Input className="flex-1 min-w-32" placeholder="Calidad (ej: Original)" value={o.calidad}
+                  onChange={e => setOps(ops.map((x, j) => j === i ? { ...x, calidad: e.target.value } : x))} />
+                <span>$</span>
+                <Input className="w-32" inputMode="numeric" placeholder="Precio" value={o.precio}
+                  onChange={e => setOps(ops.map((x, j) => j === i ? { ...x, precio: e.target.value.replace(/[^\d]/g, "") } : x))} />
+                {ops.length > 1 && <Button size="icon" variant="ghost" onClick={() => setOps(ops.filter((_, j) => j !== i))}><X className="w-4 h-4" /></Button>}
+              </div>
+            ))}
+            {ops.length < 3 && <Button size="sm" variant="outline" onClick={() => setOps([...ops, { calidad: "", precio: "" }])}><Plus className="w-3 h-3 mr-1" />Otra opción</Button>}
+            <Textarea rows={2} placeholder="Comentario (opcional): demora, disponibilidad..." value={comentario} onChange={e => setComentario(e.target.value)} />
+            <Button disabled={g} onClick={responder}><Send className="w-4 h-4 mr-1" />{g ? "Enviando..." : "Responder al local"}</Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
