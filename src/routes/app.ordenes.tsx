@@ -355,6 +355,52 @@ function Elegir({ v, on, opciones, placeholder = "Elegí" }: { v: string; on: (v
     </Select>
   );
 }
+// El cliente decide no hacer la reparación
+function NoSeHace({ o, autor, onListo }: { o: any; autor: string; onListo: () => void }) {
+  const { user } = useAuth();
+  const [abierto, setAbierto] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  const [g, setG] = useState(false);
+  const yaPedido = ["pedido", "en_camino", "llego"].includes(o.repuesto_estado);
+  const aPendientes = Number(o.sena || 0) > 0 && yaPedido;
+  const confirmar = async () => {
+    if (!motivo.trim()) return toast.error("Escribí el motivo");
+    if (!confirm(`¿Confirmás que la orden ${o.numero} NO SE HACE?`)) return;
+    setG(true);
+    const { data, error } = await db.rpc("orden_no_se_hace", { p_id: o.id, p_motivo: motivo, p_autor: autor });
+    if (error) { setG(false); return toast.error(error.message); }
+    // Dejó seña y el repuesto ya se pidió: el caso va a Pendientes
+    if (data?.a_pendientes) {
+      const { error: e2 } = await db.from("reclamos").insert({
+        sucursal_id: o.sucursal_id, atendido_por: autor, cliente_nombre: o.cliente_nombre, cliente_telefono: o.cliente_telefono,
+        tipo: "varios", producto_u_orden: `${o.numero} ${equipoDe(o)}`, fecha_compra: null, forma_pago: null,
+        con_ticket: false, es_original_marca: false, que_probamos: null, que_pide: null, user_id: user?.id, fotos: [],
+        que_pasa: `El cliente decidió no hacer la reparación de la orden ${o.numero} (${equipoDe(o)}). Motivo: ${motivo.trim()}. ` +
+          `Dejó seña de ${plata(o.sena)} (${o.sena_forma_pago || "-"}) y el repuesto ya se había pedido (${o.repuesto_desc || "-"}). La seña no tiene devolución.`,
+      });
+      if (e2) toast.error(`La orden quedó como "No se hace", pero no se pudo crear el caso en Pendientes: cargalo a mano (${e2.message})`);
+      else toast.success("Listo: la orden quedó como No se hace y el caso pasó a Pendientes");
+    } else {
+      toast.success("Listo: la orden pasó a Terminadas como No se hace");
+    }
+    setG(false); setAbierto(false);
+    onListo();
+  };
+  if (!abierto) return <Button size="sm" variant="outline" className="w-fit border-destructive text-destructive" onClick={() => setAbierto(true)}>No se hace</Button>;
+  return (
+    <div className="rounded-md border-2 border-destructive p-3 space-y-2 text-sm">
+      <div className="flex items-center justify-between"><b>El cliente no hace la reparación · Orden {o.numero}</b>
+        <Button size="sm" variant="ghost" onClick={() => setAbierto(false)}><X className="w-4 h-4" /></Button></div>
+      <Textarea rows={2} placeholder="Motivo. Ej: no aceptó el presupuesto" value={motivo} onChange={e => setMotivo(e.target.value)} />
+      {Number(o.sena || 0) > 0 && <p><b>La seña de {plata(o.sena)} no tiene devolución.</b></p>}
+      {aPendientes && <p className="text-destructive">Como dejó seña y el repuesto ya se pidió, el caso pasa a <b>Pendientes</b>.</p>}
+      {o.repuesto_estado === "a_pedir" && <p className="text-muted-foreground">El repuesto todavía no se pidió: se cancela el pedido.</p>}
+      <p className="text-muted-foreground">La orden pasa a Terminadas como "No se hace", para entregar el equipo cuando lo retiren. Al técnico le llega el aviso para devolverlo.</p>
+      <Button variant="destructive" disabled={g} onClick={confirmar}>{g ? "Guardando..." : "Confirmar: no se hace"}</Button>
+    </div>
+  );
+}
+
 // Registrar una seña en una orden ya cargada (si había un repuesto sin pedir, pasa a Repuestos a pedir)
 function RegistrarSena({ o, autor, onListo }: { o: any; autor: string; onListo: () => void }) {
   const [abierto, setAbierto] = useState(false);
@@ -846,7 +892,7 @@ function ListaOrdenes({ ses, estado, recarga, onCambio }: { ses: Ses; estado: st
               <span className="text-sm">{equipoDe(o)}</span>
               <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
               {o.repuesto_estado && o.estado === "en_taller" && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
-              {o.resultado === "sin_solucion" && <Badge className="bg-destructive text-destructive-foreground">Sin solución</Badge>}
+              {o.resultado === "sin_solucion" && <Badge className="bg-destructive text-destructive-foreground">{o.no_se_hace_at ? "No se hace" : "Sin solución"}</Badge>}
               {o.tiene_clave && <KeyRound className="w-4 h-4 text-muted-foreground" />}
               {o.estado === "en_taller" && o.tipo_ingreso === "diagnostico" && !o.confirmada && o.diagnostico_at && !tecTermino(o.tecnico_estado) && (
                 <Badge className="bg-warning text-warning-foreground">Diagnóstico listo</Badge>
@@ -1000,7 +1046,9 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
         db.from("ordenes_eventos").insert({ orden_id: o.id, autor: ses.nombre, texto: "Se avisó al cliente que está para retirar" }).then(() => leer());
       });
     abrirWhatsApp(telWhatsApp(o.cliente_telefono),
-      o.resultado === "sin_solucion"
+      o.no_se_hace_at
+        ? `Hola ${o.cliente_nombre}, te escribimos de MyPhone. Tu ${equipoDe(o)} (orden ${o.numero}) ya está para retirar en el local ${local}. Cualquier consulta, escribinos.`
+        : o.resultado === "sin_solucion"
         ? `Hola ${o.cliente_nombre}, te escribimos de MyPhone. Tu ${equipoDe(o)} (orden ${o.numero}) ya está para retirar en el local ${local}. Lamentablemente no tuvo solución. Cualquier consulta, escribinos.`
         : `Hola ${o.cliente_nombre}, te escribimos de MyPhone. Tu ${equipoDe(o)} (orden ${o.numero}) ya está listo para retirar en el local ${local}. Acordate de traer el comprobante.`);
   };
@@ -1024,12 +1072,14 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
         )}
         {o.estado === "en_taller" && <AgregarRepuesto o={o} autor={ses.nombre} onListo={() => { leer(); onCambio(); }} />}
         {o.estado === "en_taller" && <RegistrarSena o={o} autor={ses.nombre} onListo={() => { leer(); onCambio(); }} />}
+        {o.estado === "en_taller" && <NoSeHace o={o} autor={ses.nombre} onListo={() => { leer(); onCambio(); }} />}
+        {o.no_se_hace_at && <div className="rounded-md border border-destructive bg-destructive/5 px-3 py-2 text-sm"><b>No se hace</b> · {o.no_se_hace_motivo} · {fecha(o.no_se_hace_at)}</div>}
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap gap-2">
             <Badge>{o.estado === "en_taller" ? "En taller" : o.estado === "terminada" ? "Terminada" : "Entregada"}</Badge>
             <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
             {o.repuesto_estado && <Badge className={REPUESTO_UI[o.repuesto_estado].c}>{REPUESTO_UI[o.repuesto_estado].l}</Badge>}
-            {o.resultado && <Badge className={o.resultado === "reparada" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{o.resultado === "reparada" ? "Reparada" : "Sin solución"}</Badge>}
+            {o.resultado && <Badge className={o.resultado === "reparada" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{o.resultado === "reparada" ? "Reparada" : o.no_se_hace_at ? "No se hace" : "Sin solución"}</Badge>}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
             <Dato l="Local" v={local} /><Dato l="Vendedor" v={o.vendedor} />
