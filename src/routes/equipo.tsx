@@ -216,6 +216,11 @@ function SeccionEmpleado({ yo, salir }: { yo: Yo; salir: () => void }) {
   const db = supabaseEmpleado() as any;
   const [pendientes, setPendientes] = useState<Pendiente[] | null>(null);
   const [verClave, setVerClave] = useState(false);
+  const [info, setInfo] = useState<{ documentos: string[]; cartel: string }>({ documentos: ["reglamento", "protocolo"], cartel: "" });
+  useEffect(() => {
+    db.rpc("org_info").then(({ data, error }: any) => { if (!error && data) setInfo(data); });
+  }, []);
+  const docs = info.documentos || [];
   const tokenEmpleado = useCallback(async () => (await db.auth.getSession()).data.session?.access_token || "", []);
 
   const cargarPendientes = useCallback(() => {
@@ -248,6 +253,11 @@ function SeccionEmpleado({ yo, salir }: { yo: Yo; salir: () => void }) {
 
       <main className="flex-1 max-w-3xl w-full mx-auto p-4 space-y-4">
         <h1 className="text-xl font-bold">Organización institucional</h1>
+        {info.cartel?.trim() && (
+          <div className="rounded-lg border-2 border-warning bg-warning/15 px-4 py-3 font-semibold">
+            ⚠️ {info.cartel}
+          </div>
+        )}
         {verClave && (
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-base">Cambiar mi clave</CardTitle></CardHeader>
@@ -261,16 +271,16 @@ function SeccionEmpleado({ yo, salir }: { yo: Yo; salir: () => void }) {
             item={pendientes[0]} restantes={pendientes.length} obtenerToken={tokenEmpleado} onConfirmado={cargarPendientes} />
         ) : (
           <Tabs defaultValue="comunicados">
-            <TabsList className="grid w-full h-auto gap-1 grid-cols-2 sm:grid-cols-4">
+            <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${docs.length === 2 ? "sm:grid-cols-4" : docs.length === 1 ? "sm:grid-cols-3" : ""}`}>
               <TabsTrigger value="comunicados">Comunicados</TabsTrigger>
               <TabsTrigger value="horarios">Mis horarios</TabsTrigger>
-              <TabsTrigger value="reglamento">Reglamento</TabsTrigger>
-              <TabsTrigger value="protocolo">Protocolo</TabsTrigger>
+              {docs.includes("reglamento") && <TabsTrigger value="reglamento">Reglamento</TabsTrigger>}
+              {docs.includes("protocolo") && <TabsTrigger value="protocolo">Protocolo</TabsTrigger>}
             </TabsList>
             <TabsContent value="comunicados"><MisComunicados obtenerToken={tokenEmpleado} /></TabsContent>
             <TabsContent value="horarios"><MisHorarios /></TabsContent>
-            <TabsContent value="reglamento"><Documento clave="reglamento" /></TabsContent>
-            <TabsContent value="protocolo"><Documento clave="protocolo" /></TabsContent>
+            {docs.includes("reglamento") && <TabsContent value="reglamento"><Documento clave="reglamento" /></TabsContent>}
+            {docs.includes("protocolo") && <TabsContent value="protocolo"><Documento clave="protocolo" /></TabsContent>}
           </Tabs>
         )}
       </main>

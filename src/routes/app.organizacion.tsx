@@ -579,6 +579,22 @@ function HorarioLocal({ locales }: { locales: Local[] }) {
 
 // ---------------------------------------------------------------- Documentos
 function Documentos() {
+  const [cartel, setCartel] = useState<string | null>(null);
+  useEffect(() => {
+    db.rpc("org_cartel").then(({ data }: any) => setCartel((data || [])[0]?.valor ?? ""));
+  }, []);
+  const guardarCartel = async () => {
+    if (!confirm(cartel?.trim() ? "¿Guardar el cartel? A los empleados les llega un aviso." : "¿Sacar el cartel?")) return;
+    const { error } = await db.rpc("org_cartel_guardar", { p_texto: cartel || "" });
+    if (error) return toast.error(error.message);
+    toast.success(cartel?.trim() ? "Cartel guardado" : "Cartel sacado");
+  };
+  const visible = async (clave: string, v: boolean) => {
+    if (!confirm(v ? "¿Mostrar este documento a los empleados? Van a tener que leerlo y confirmar." : "¿Ocultar este documento a los empleados? No lo van a ver hasta que lo vuelvas a mostrar.")) return;
+    const { error } = await db.rpc("org_documento_visible", { p_clave: clave, p_visible: v });
+    if (error) return toast.error(error.message);
+    setR(x => x + 1);
+  };
   const [docs, setDocs] = useState<any[] | null>(null);
   const [editando, setEditando] = useState<string | null>(null);
   const [texto, setTexto] = useState("");
@@ -599,10 +615,20 @@ function Documentos() {
   if (docs === null) return <p className="text-muted-foreground pt-2">Cargando...</p>;
   return (
     <div className="space-y-4 pt-2">
+      <Card className="border-warning">
+        <CardHeader className="pb-2"><CardTitle className="text-lg">Cartel para los empleados</CardTitle>
+          <CardDescription>Se ve arriba de todo en la sección de los empleados. Dejalo vacío para sacarlo.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Textarea rows={2} value={cartel ?? ""} onChange={e => setCartel(e.target.value)} placeholder="Ej: Cuando realicen cambios de obra social, informar de inmediato." />
+          <Button size="sm" onClick={guardarCartel} disabled={cartel === null}>Guardar cartel</Button>
+        </CardContent>
+      </Card>
       {docs.map(d => (
         <Card key={d.clave}>
           <CardHeader className="pb-2">
-            <CardTitle className="text-lg">{d.titulo}</CardTitle>
+            <CardTitle className="text-lg flex flex-wrap items-center gap-2">{d.titulo}
+              {d.visible === false && <Badge variant="outline" className="border-destructive text-destructive">Oculto para los empleados</Badge>}</CardTitle>
             <CardDescription>Versión {d.version} · actualizado el {fechaHora(d.actualizado_at)}{d.actualizado_por ? ` por ${d.actualizado_por}` : ""}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -622,6 +648,8 @@ function Documentos() {
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={() => setVer(v => ({ ...v, [d.clave]: !v[d.clave] }))}>{ver[d.clave] ? "Ocultar texto" : "Ver texto"}</Button>
                 <Button size="sm" variant="outline" onClick={() => { setEditando(d.clave); setTexto(d.contenido); }}>Editar</Button>
+                <Button size="sm" variant={d.visible === false ? "default" : "outline"} onClick={() => visible(d.clave, d.visible === false)}>
+                  {d.visible === false ? "Mostrar a los empleados" : "Ocultar a los empleados"}</Button>
               </div>
             )}
             {ver[d.clave] && editando !== d.clave && <div className="rounded-md border p-3"><TextoFormateado texto={d.contenido} /></div>}
