@@ -145,6 +145,32 @@ async function subirFotos(files: File[], carpeta: string) {
 
 type Local = { id: string; nombre: string };
 let localesCache: Promise<Local[]> | null = null;
+// Orden fijo de los locales en las pestañas
+const ORDEN_LOCALES = ["avenida", "perito", "roca", "paseo"];
+const pesoLocal = (n: string) => { const i = ORDEN_LOCALES.findIndex(x => (n || "").toLowerCase().includes(x)); return i < 0 ? 99 : i; };
+const ordenarLocales = <T,>(xs: T[], nombre: (x: T) => string) => [...xs].sort((a, b) => pesoLocal(nombre(a)) - pesoLocal(nombre(b)) || nombre(a).localeCompare(nombre(b)));
+
+// Pestañas por local dentro del taller (técnico, Ariel y Mi taller): AVENIDA, PERITO, ROCA, PASEO
+// El valor de cada pestaña es "avenida", "perito", "roca", "paseo" (o el nombre, para otros locales)
+const esDelLocal = (o: any, v: string) => !v || (o.local || "").toLowerCase().includes(v.toLowerCase());
+function PestanasTaller({ ordenes, valor, onCambio }: { ordenes: any[]; valor: string; onCambio: (v: string) => void }) {
+  const otros = [...new Set(ordenes.map(o => o.local).filter((n: string) => n && pesoLocal(n) === 99))] as string[];
+  const nombres = [...ORDEN_LOCALES, ...otros.sort()];
+  const activas = (l: string) => ordenes.filter(o => o.estado === "en_taller" && !tecTermino(o.tecnico_estado) && esDelLocal(o, l)).length;
+  const pestana = (v: string, l: string, n: number) => (
+    <button key={v || "todos"} type="button" onClick={() => onCambio(v)}
+      className={`px-3 py-2 rounded-md text-sm font-semibold border-2 whitespace-nowrap ${valor === v ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"}`}>
+      {l}{n > 0 && <span className={`ml-1.5 text-xs rounded-full px-1.5 ${valor === v ? "bg-white/25" : "bg-muted"}`}>{n}</span>}
+    </button>
+  );
+  return (
+    <div className="flex gap-2 overflow-x-auto pb-1">
+      {pestana("", "TODOS", activas(""))}
+      {nombres.map(l => pestana(l, l.toUpperCase(), activas(l)))}
+    </div>
+  );
+}
+
 // Pestañas por local (para administradores y encargados), con cuántas órdenes hay en taller en cada uno
 function PestanasLocales({ valor, onCambio, recarga }: { valor: string; onCambio: (v: string) => void; recarga: number }) {
   const [locales, setLocales] = useState<Local[]>([]);
@@ -164,7 +190,7 @@ function PestanasLocales({ valor, onCambio, recarga }: { valor: string; onCambio
       setEnTaller(c);
     });
   }, [recarga]);
-  const visibles = locales.filter(l => !sinRepa.includes(l.id));
+  const visibles = ordenarLocales(locales.filter(l => !sinRepa.includes(l.id)), l => l.nombre);
   const total = Object.values(enTaller).reduce((a, b) => a + b, 0);
   const pestana = (v: string, l: string, n: number) => (
     <button key={v || "todos"} type="button" onClick={() => onCambio(v)}
@@ -174,8 +200,8 @@ function PestanasLocales({ valor, onCambio, recarga }: { valor: string; onCambio
   );
   return (
     <div className="flex gap-2 overflow-x-auto pb-1">
-      {pestana("", "Todos los locales", total)}
-      {visibles.map(l => pestana(l.id, l.nombre, enTaller[l.id] || 0))}
+      {pestana("", "TODOS", total)}
+      {visibles.map(l => pestana(l.id, l.nombre.toUpperCase(), enTaller[l.id] || 0))}
     </div>
   );
 }
@@ -1380,6 +1406,7 @@ function alertaTaller(o: any): "" | "amarillo" | "rojo" {
 }
 
 function PantallaTecnico({ admin = false }: { admin?: boolean }) {
+  const [localSel, setLocalSel] = useState("");
   const [ver, setVer] = useState<"ingresado" | "repuesto" | "terminado" | "liquidacion">("ingresado");
   const [todas, setTodas] = useState<any[]>([]);
   const [pendLiq, setPendLiq] = useState<any[]>([]);
@@ -1399,10 +1426,11 @@ function PantallaTecnico({ admin = false }: { admin?: boolean }) {
   const q = buscar.trim().toLowerCase();
   const peso = (o: any) => ({ rojo: 0, amarillo: 1, "": 2 })[alertaTaller(o)];
   const lista = todas
+    .filter(o => esDelLocal(o, localSel))
     .filter(o => grupo(o) === ver)
     .sort((a, b) => ver === "ingresado" ? peso(a) - peso(b) || String(a.tecnico_asignada_at).localeCompare(String(b.tecnico_asignada_at)) : 0)
     .filter(o => ver !== "terminado" || !q || [o.numero, o.equipo_marca, o.equipo_modelo, o.local].join(" ").toLowerCase().includes(q));
-  const cuenta = (g: string) => todas.filter(o => grupo(o) === g && (g !== "terminado" || o.estado === "en_taller")).length;
+  const cuenta = (g: string) => todas.filter(o => esDelLocal(o, localSel) && grupo(o) === g && (g !== "terminado" || o.estado === "en_taller")).length;
   const avisoLiquidacion = !admin && puedeEnviarLiquidacion(pendLiq) && ver !== "liquidacion";
   return (
     <div className="space-y-4">
@@ -1419,6 +1447,7 @@ function PantallaTecnico({ admin = false }: { admin?: boolean }) {
           <div className="text-sm">Tenés {pendLiq.length} reparación(es) para liquidar. Tocá acá para cargar los precios y enviarla.</div>
         </button>
       )}
+      {ver !== "liquidacion" && <PestanasTaller ordenes={todas} valor={localSel} onCambio={setLocalSel} />}
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
         <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${admin ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
           <TabsTrigger value="ingresado">
@@ -1463,6 +1492,7 @@ function TallerSegunArea() {
 // Taller PC (Ariel)
 // ------------------------------------------------------------------
 function PantallaPC() {
+  const [localSel, setLocalSel] = useState("");
   const [ver, setVer] = useState<"diagnosticar" | "esperando" | "confirmadas" | "terminados">("diagnosticar");
   const [todas, setTodas] = useState<any[]>([]);
   const [buscar, setBuscar] = useState("");
@@ -1478,15 +1508,16 @@ function PantallaPC() {
   }, [r]);
   const grupo = (o: any) => tecTermino(o.tecnico_estado) ? "terminados" : !o.pc_enviado_at ? "diagnosticar" : !o.pc_respuesta ? "esperando" : "confirmadas";
   const q = buscar.trim().toLowerCase();
-  const lista = todas.filter(o => grupo(o) === ver)
+  const lista = todas.filter(o => esDelLocal(o, localSel)).filter(o => grupo(o) === ver)
     .filter(o => ver !== "terminados" || !q || [o.numero, o.equipo_marca, o.equipo_modelo, o.local].join(" ").toLowerCase().includes(q));
-  const cuenta = (g: string) => todas.filter(o => grupo(o) === g).length;
+  const cuenta = (g: string) => todas.filter(o => esDelLocal(o, localSel) && grupo(o) === g).length;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">Taller PC</h1>
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
+      <PestanasTaller ordenes={todas} valor={localSel} onCambio={setLocalSel} />
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
         <TabsList className="grid w-full h-auto gap-1 grid-cols-2 sm:grid-cols-4">
           <TabsTrigger value="diagnosticar">Para diagnosticar ({cuenta("diagnosticar")})</TabsTrigger>
