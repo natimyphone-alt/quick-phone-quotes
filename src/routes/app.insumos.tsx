@@ -59,6 +59,8 @@ function InsumosPage() {
   const [r, setR] = useState(0);
   const admin = rol === "administrador";
   const gestor = admin || rol === "encargado";
+  const deposito = rol === "deposito";
+  const [impresora, setImpresora] = useState("");
 
   useEffect(() => {
     db.rpc("reclamos_sucursales").then(({ data }: any) =>
@@ -74,12 +76,15 @@ function InsumosPage() {
   const gancho = local ? ganchoDe(nombreLocal(local)) : null;
   const itemGancho = `Ganchos de abrochadora${gancho ? ` N° ${gancho}` : ""}`;
   // Si el local no tiene un número de gancho fijo, lo escriben
+  const pideToner = LIBRERIA.some(i => i.startsWith("Tóner") && tildados[i]);
   const items = [...LIMPIEZA, ...LIBRERIA, itemGancho, ...BOLSAS].filter(i => tildados[i])
-    .map(i => (i === itemGancho && !gancho && ganchoNum.trim() ? `${i} N° ${ganchoNum.trim()}` : i));
+    .map(i => (i === itemGancho && !gancho && ganchoNum.trim() ? `${i} N° ${ganchoNum.trim()}` : i))
+    .map(i => (i.startsWith("Tóner") && impresora.trim() ? `${i} (impresora: ${impresora.trim()})` : i));
 
   const enviar = async () => {
     if (!local) return toast.error("Elegí el local");
     if (items.length === 0 && !otros.trim()) return toast.error("Tildá al menos un insumo o escribí en Otros");
+    if (pideToner && !impresora.trim()) return toast.error("Escribí el modelo de la impresora para el tóner");
     setEnviando(true);
     const { error } = await db.from("pedidos_insumos").insert({
       sucursal_id: Number(local), items, otros: otros.trim() || null,
@@ -88,7 +93,14 @@ function InsumosPage() {
     setEnviando(false);
     if (error) return toast.error(error.message);
     toast.success("Pedido enviado");
-    setTildados({}); setOtros(""); setGanchoNum(""); setR(x => x + 1);
+    setTildados({}); setOtros(""); setGanchoNum(""); setImpresora(""); setR(x => x + 1);
+  };
+  const marcarEnviado = async (id: number) => {
+    if (!confirm("¿Marcar este pedido como enviado? Al local le llega el aviso.")) return;
+    const { error } = await db.rpc("insumos_marcar_enviado", { p_id: id });
+    if (error) return toast.error(error.message);
+    toast.success("Marcado como enviado");
+    setR(x => x + 1);
   };
   const marcarPedido = async (id: number) => {
     const { error } = await db.rpc("insumos_marcar_pedido", { p_id: id });
@@ -113,7 +125,7 @@ function InsumosPage() {
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold">Pedido de insumos</h1>
-      <Card>
+      {!deposito && <Card>
         <CardHeader><CardTitle>Tildá lo que falta</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           {gestor && (
@@ -127,6 +139,12 @@ function InsumosPage() {
           )}
           <Lista titulo="Limpieza" items={LIMPIEZA} />
           <Lista titulo="Librería" items={[...LIBRERIA, itemGancho]} />
+          {pideToner && (
+            <div className="flex flex-wrap items-center gap-2 text-sm rounded-md border-2 border-warning p-2">
+              <span>Modelo de la impresora *</span>
+              <Input className="w-56" value={impresora} onChange={e => setImpresora(e.target.value)} placeholder="Ej: Samsung M2020" />
+            </div>
+          )}
           {!gancho && tildados[itemGancho] && (
             <div className="flex items-center gap-2 text-sm">
               <span>N° de gancho:</span>
@@ -140,10 +158,10 @@ function InsumosPage() {
           </div>
           <Button onClick={enviar} disabled={enviando} className="w-full h-11"><Send className="w-4 h-4 mr-1" />{enviando ? "Enviando..." : `Enviar pedido${items.length ? ` (${items.length})` : ""}`}</Button>
         </CardContent>
-      </Card>
+      </Card>}
 
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Pedidos</h2>
+        <h2 className="text-lg font-semibold">{deposito ? "Pedidos de los locales" : "Pedidos"}</h2>
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
       {lista.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay pedidos.</p>}
@@ -153,15 +171,21 @@ function InsumosPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">{nombreLocal(p.sucursal_id)}</span>
               {esNuevo(p.created_at, p.pedido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
-              {p.estado === "pedido"
-                ? <Badge className="bg-success text-success-foreground">Insumos pedidos</Badge>
+              {p.estado === "enviado"
+                ? <Badge className="bg-success text-success-foreground">Enviado</Badge>
+                : p.estado === "pedido"
+                ? <Badge className="bg-primary text-primary-foreground">Insumos pedidos</Badge>
                 : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
               <span className="text-xs text-muted-foreground">{fecha(p.created_at)}{p.pedido_por ? ` · ${p.pedido_por}` : ""}</span>
             </div>
             <div className="text-sm">{(p.items || []).join(" · ")}</div>
             {p.otros && <div className="text-sm"><b>Otros:</b> {p.otros}</div>}
             {p.estado === "pedido" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Pedidos por {p.marcado_por} · {fecha(p.marcado_at)}</div>}
-            {admin && p.estado === "pendiente" && <Button size="sm" onClick={() => marcarPedido(p.id)}>Marcar insumos pedidos</Button>}
+            {p.estado === "enviado" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviado por {p.enviado_por} · {fecha(p.enviado_at)}</div>}
+            <div className="flex flex-wrap gap-2">
+              {admin && p.estado === "pendiente" && <Button size="sm" variant="outline" onClick={() => marcarPedido(p.id)}>Marcar insumos pedidos</Button>}
+              {(deposito || admin) && p.estado !== "enviado" && <Button size="sm" onClick={() => marcarEnviado(p.id)}><Send className="w-4 h-4 mr-1" />Marcar enviado</Button>}
+            </div>
           </CardContent>
         </Card>
       ))}
