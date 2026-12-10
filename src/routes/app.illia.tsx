@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PedirPrecio } from "@/components/PedirPrecio";
+import { LineaPrecios } from "@/components/EstadoPrecios";
 import { useLocalRepara } from "@/lib/local";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -46,6 +47,7 @@ function PresupuestosPage() {
         <TabsTrigger value="presupuesto">Presupuesto</TabsTrigger>
         <TabsTrigger value="precio">Pedir precio{admin && pendientes > 0 ? ` (${pendientes})` : ""}</TabsTrigger>
       </TabsList>
+      {admin && <LineaPrecios activo={admin} />}
       <TabsContent value="presupuesto">
         <IlliaPage onPedirPrecio={(marca, modelo, repuesto) => { setPrecarga({ marca, modelo, repuesto }); setTab("precio"); }} />
       </TabsContent>

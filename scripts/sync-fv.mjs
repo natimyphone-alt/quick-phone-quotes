@@ -2,6 +2,7 @@
 // Se corre desde la compu (como el de Patagonia Cell):
 //   node scripts/sync-fv.mjs
 import { createClient } from "@supabase/supabase-js";
+import { reportarSync } from "./reportar-sync.mjs";
 
 const SUPABASE_URL = "https://tyezxomrupepysxjurfj.supabase.co";
 const SUPABASE_KEY = "sb_publishable_NCdzO3zzGgwKfvykdTtigA_HZjKeMiv";
@@ -241,6 +242,12 @@ async function main() {
     estado: "sincronizado", ultima_sincronizacion: new Date().toISOString(), notas: null,
   }).eq("nombre", proveedor);
   console.log(`\nListo FV Mayorista: +${imported} nuevos, ~${updated} actualizados, ${errors} errores.`);
+  const ok = await reportarSync(supabase, proveedor, { nuevos: imported, actualizados: updated, errores: errors });
+  if (!ok) process.exit(1);
 }
 
-main().catch(e => { console.error("Falló la sincronización:", e.message); process.exit(1); });
+main().catch(async e => {
+  console.error("Falló la sincronización:", e.message);
+  await reportarSync(supabase, "FV Mayorista", { fatal: e.message });
+  process.exit(1);
+});

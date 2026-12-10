@@ -6,6 +6,7 @@ import { useLocalRepara } from "@/lib/local";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { DescargarRespaldo } from "@/components/DescargarRespaldo";
+import { AvisoPreciosInicio } from "@/components/EstadoPrecios";
 import { puedeVer, type Seccion } from "@/lib/permisos";
 
 const SECCION: Record<string, Seccion> = {
@@ -60,6 +61,7 @@ function Home() {
         <h1 className="text-2xl sm:text-3xl font-bold">Hola, {nombre || "usuario"}</h1>
         <p className="text-muted-foreground mt-1">Que queres hacer hoy?</p>
       </div>
+      <AvisoPreciosInicio activo={rol === "administrador"} />
       {sinLeer > 0 && (
         <Link to="/app/administracion" className="block rounded-lg border-2 border-warning bg-warning/15 p-3">
           <div className="font-semibold flex items-center gap-2"><Megaphone className="w-4 h-4" />Tenés {sinLeer} aviso{sinLeer === 1 ? "" : "s"} de administración sin leer</div>
