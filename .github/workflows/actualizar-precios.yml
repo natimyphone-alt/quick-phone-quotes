@@ -1,0 +1,36 @@
+# Actualiza los precios de FV Mayorista y Patagonia Cell en el catálogo del Hub.
+# Corre sola de lunes a sábado a las 8:23 (hora de Argentina).
+# También se puede correr a mano desde GitHub: Actions → "Actualizar precios" → Run workflow.
+# No cambia nada del Hub: solo actualiza los precios del catálogo en Supabase.
+name: Actualizar precios
+
+on:
+  schedule:
+    - cron: "23 11 * * 1-6"   # 11:23 UTC = 8:23 en Argentina, lunes a sábado
+  workflow_dispatch:
+
+concurrency:
+  group: actualizar-precios
+  cancel-in-progress: false
+
+jobs:
+  precios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependencias
+        run: npm install --no-audit --no-fund
+
+      - name: FV Mayorista
+        run: node scripts/sync-fv.mjs
+        continue-on-error: true
+
+      - name: Patagonia Cell
+        run: node scripts/sync-patagonia.mjs
+        continue-on-error: true

@@ -44,16 +44,33 @@ async function obtenerSesion(){
   const html = await res.text();
   const tokenMatch = html.match(/<meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i);
   if (!tokenMatch) throw new Error("No se encontró csrf-token");
-  const setCookie = res.headers.get("set-cookie") || "";
-  return { csrfToken: tokenMatch[1], cookie: setCookie };
+  // Las cookies de la sesión: solo "nombre=valor" de cada una (sin Path, Expires, etc.)
+  const lista = typeof res.headers.getSetCookie === "function"
+    ? res.headers.getSetCookie()
+    : (res.headers.get("set-cookie") || "").split(/,(?=\s*[^;,=\s]+=)/);
+  const cookie = lista.map(c => c.split(";")[0].trim()).filter(Boolean).join("; ");
+  return { csrfToken: tokenMatch[1], cookie };
 }
 
+// Si la sesión vence en el medio (error 401), se pide una nueva y se reintenta una vez
+let sesionFV = null;
 async function fetchJsonFV(url, csrfToken, cookie) {
+  try {
+    return await fetchJsonFVUnaVez(url, sesionFV?.csrfToken || csrfToken, sesionFV?.cookie || cookie);
+  } catch (e) {
+    if (!/HTTP 401|HTTP 419/.test(String(e?.message))) throw e;
+    sesionFV = await obtenerSesion();
+    return await fetchJsonFVUnaVez(url, sesionFV.csrfToken, sesionFV.cookie);
+  }
+}
+async function fetchJsonFVUnaVez(url, csrfToken, cookie) {
+  const xsrf = /(?:^|;\s*)XSRF-TOKEN=([^;]+)/.exec(cookie || "")?.[1];
   const res = await fetch(url, {
     headers: {
       "User-Agent": UA, Accept: "application/json, text/plain, */*",
       Referer: `${FV_BASE}/`, Origin: FV_BASE, "X-Requested-With": "XMLHttpRequest",
-      "X-Csrf-Token": csrfToken, ...(cookie ? { Cookie: cookie } : {}),
+      "X-Csrf-Token": csrfToken, ...(xsrf ? { "X-XSRF-TOKEN": decodeURIComponent(xsrf) } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
     },
     signal: AbortSignal.timeout(15000),
   });
