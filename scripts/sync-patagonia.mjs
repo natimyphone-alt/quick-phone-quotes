@@ -295,8 +295,8 @@ async function sincronizar() {
       for (const p of productos) {
         if (!p.stock) continue;
 
-        console.log(`    Trayendo foto/descripción: ${p.nombre}`);
-        await enriquecerProducto(page, p);
+        // Ya no se buscan fotos ni descripciones (los repuestos no se muestran en la web):
+        // así la actualización tarda mucho menos. Las fotos que ya estaban cargadas no se borran.
 
         const modelo = p.nombre
           .replace(/^(Módulo|Modulo|Batería|Bateria|Pantalla)\s+/i, "")
@@ -351,7 +351,6 @@ async function sincronizar() {
   console.log(`  ~${totalUpdated} actualizados`);
   console.log(`  ${totalSinStock} sin stock omitidos`);
   console.log(`  ${totalErrors} errores`);
-  console.log(`  Foto/descripción: ${enriquecerOK} ok, ${enriquecerFail} fallidos`);
   const ok = await reportarSync(supabase, "Patagonia Cell", { nuevos: totalImported, actualizados: totalUpdated, errores: totalErrors });
   if (!ok) process.exit(1);
 }
