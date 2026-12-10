@@ -69,8 +69,56 @@ export function PedirPrecio({ precarga }: { precarga?: Precarga | null }) {
       {lista === null && <p className="text-muted-foreground">Cargando...</p>}
       {lista && lista.length === 0 && <p className="text-sm text-muted-foreground">No hay pedidos de precio.</p>}
       {pendientes.map(p => <TarjetaPedido key={p.id} p={p} admin={admin} onCambio={() => setR(x => x + 1)} />)}
-      {respondidos.length > 0 && admin && <h2 className="text-lg font-semibold pt-2">Respondidos</h2>}
-      {respondidos.map(p => <TarjetaPedido key={p.id} p={p} admin={admin} onCambio={() => setR(x => x + 1)} />)}
+      {admin
+        ? <Respondidos lista={respondidos} onCambio={() => setR(x => x + 1)} />
+        : respondidos.map(p => <TarjetaPedido key={p.id} p={p} admin={admin} onCambio={() => setR(x => x + 1)} />)}
+    </div>
+  );
+}
+
+// Respondidos (admins): pestañas por local + buscador por modelo
+const ORDEN_LOCALES = ["Avenida", "Perito", "Roca", "Paseo"];
+const sinTildes = (t: any) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const esDelLocal = (p: any, l: string) => !l || sinTildes(p.local).includes(sinTildes(l));
+function Respondidos({ lista, onCambio }: { lista: any[]; onCambio: () => void }) {
+  const [local, setLocal] = useState("");
+  const [q, setQ] = useState("");
+  if (!lista.length) return null;
+  const conocidos = (n: string) => ORDEN_LOCALES.some(l => esDelLocal({ local: n }, l));
+  const otros = [...new Set(lista.map(p => p.local).filter((n: string) => n && !conocidos(n)))].sort() as string[];
+  const nombres = [...ORDEN_LOCALES, ...otros];
+  const palabras = sinTildes(q).split(/\s+/).filter(Boolean);
+  const coincide = (p: any) => {
+    const texto = sinTildes([p.marca, p.modelo, p.repuesto, p.orden_numero].join(" "));
+    return palabras.every(w => texto.includes(w));
+  };
+  const visibles = lista.filter(p => esDelLocal(p, local) && coincide(p));
+  const pestana = (v: string, titulo: string) => {
+    const n = lista.filter(p => esDelLocal(p, v)).length;
+    return (
+      <button key={v || "todos"} type="button" onClick={() => setLocal(v)}
+        className={`px-3 py-2 rounded-md text-sm font-semibold border-2 whitespace-nowrap ${local === v ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"}`}>
+        {titulo}<span className={`ml-1.5 text-xs rounded-full px-1.5 ${local === v ? "bg-white/25" : "bg-muted"}`}>{n}</span>
+      </button>
+    );
+  };
+  return (
+    <div className="space-y-3 pt-2">
+      <h2 className="text-lg font-semibold">Respondidos</h2>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {pestana("", "TODOS")}
+        {nombres.map(l => pestana(l, l.toUpperCase()))}
+      </div>
+      <div className="relative">
+        <Input placeholder="Buscar modelo (ej: A04, iphone 11)" value={q} onChange={e => setQ(e.target.value)} className="pr-9" />
+        {q && (
+          <button type="button" onClick={() => setQ("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-label="Borrar búsqueda">
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+      {visibles.length === 0 && <p className="text-sm text-muted-foreground">No hay respondidos que coincidan.</p>}
+      {visibles.map(p => <TarjetaPedido key={p.id} p={p} admin onCambio={onCambio} />)}
     </div>
   );
 }
