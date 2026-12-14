@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Plus, RefreshCw, Send, X } from "lucide-react";
+import { Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 
 // Pedir precio de un repuesto que no aparece en el catálogo.
 // El local pide; administración responde con hasta 3 opciones.
@@ -285,6 +285,15 @@ function TarjetaPedido({ p, admin, onCambio }: { p: any; admin: boolean; onCambi
     toast.success(`Respondido: le avisamos a ${p.local || "el local"}`);
     onCambio();
   };
+  const borrar = async () => {
+    if (!confirm(`¿Borrar el pedido de precio de ${p.marca} ${p.modelo} (${p.repuesto})${p.local ? ` de ${p.local}` : ""}?\n\nNo se puede deshacer.`)) return;
+    setG(true);
+    const { error } = await db.rpc("precio_borrar", { p_id: p.id });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Pedido borrado");
+    onCambio();
+  };
   return (
     <Card className={a === "rojo" ? "border-2 border-destructive bg-destructive/5" : a === "amarillo" ? "border-2 border-warning bg-warning/10" : ""}>
       <CardContent className="p-3 space-y-2 text-sm">
@@ -301,6 +310,11 @@ function TarjetaPedido({ p, admin, onCambio }: { p: any; admin: boolean; onCambi
           {p.anterior_at && <Badge variant="outline" className="border-primary text-primary">Confirmar precio</Badge>}
           {p.respondido_at ? <Badge className="bg-success text-success-foreground">Respondido</Badge> : <Badge className="bg-warning text-warning-foreground">Esperando precio</Badge>}
           {esNuevo(p.created_at, p.respondido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
+          {admin && (
+            <Button size="icon" variant="ghost" className="ml-auto h-8 w-8 text-destructive" title="Borrar pedido" disabled={g} onClick={borrar}>
+              <Trash2 className="w-4 h-4" />
+            </Button>
+          )}
         </div>
         <div className="text-xs text-muted-foreground">Pedido {fechaHora(p.created_at)}{p.pedido_por ? ` · ${p.pedido_por}` : ""}</div>
 
