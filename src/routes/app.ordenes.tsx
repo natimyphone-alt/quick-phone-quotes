@@ -1912,7 +1912,9 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
           {o.area && o.area !== "hard" && <Badge className="bg-primary text-primary-foreground">{AREA_TXT[o.area]}</Badge>}
           <Badge variant="outline">{o.local}</Badge>
           <Badge variant="outline">{o.tipo_ingreso === "reparacion" ? "Reparación" : "Diagnóstico"}</Badge>
-          {o.tipo_ingreso === "diagnostico" && !o.confirmada && !terminada && <Badge variant="outline">Sin confirmar por el cliente</Badge>}
+          {!terminada && (o.tipo_ingreso === "diagnostico" && !o.confirmada
+            ? <Badge className="bg-destructive text-destructive-foreground">Sin confirmar por el cliente</Badge>
+            : <Badge className="bg-success text-success-foreground">Confirmado por el cliente</Badge>)}
           {terminada && <Badge className={o.tecnico_estado === "terminado" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{tecTexto(o.tecnico_estado)}</Badge>}
           {terminada && <Badge variant="outline">{enTaller ? "Esperando revisión del local" : o.estado === "terminada" ? "Revisada por el local" : "Entregada"}</Badge>}
           {o.liquidada && <Badge variant="outline">Liquidada</Badge>}
