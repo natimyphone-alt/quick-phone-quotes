@@ -2,7 +2,7 @@ import { SoloSi } from "@/components/SoloSi";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PedirPrecio } from "@/components/PedirPrecio";
+import { PedirPrecio, PreciosConsultados } from "@/components/PedirPrecio";
 import { LineaPrecios } from "@/components/EstadoPrecios";
 import { useLocalRepara } from "@/lib/local";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,15 +43,17 @@ function PresupuestosPage() {
   if (!repara) return <p className="text-muted-foreground py-8 text-center">Este local no hace reparaciones.</p>;
   return (
     <Tabs value={tab} onValueChange={setTab} className="space-y-4 max-w-3xl mx-auto">
-      <TabsList className="grid w-full grid-cols-2">
+      <TabsList className="grid w-full grid-cols-3 h-auto">
         <TabsTrigger value="presupuesto">Presupuesto</TabsTrigger>
         <TabsTrigger value="precio">Pedir precio{admin && pendientes > 0 ? ` (${pendientes})` : ""}</TabsTrigger>
+        <TabsTrigger value="consultados" className="whitespace-normal leading-tight">Precios consultados</TabsTrigger>
       </TabsList>
       {admin && <LineaPrecios activo={admin} />}
       <TabsContent value="presupuesto">
         <IlliaPage onPedirPrecio={(marca, modelo, repuesto) => { setPrecarga({ marca, modelo, repuesto }); setTab("precio"); }} />
       </TabsContent>
       <TabsContent value="precio"><PedirPrecio precarga={precarga} /></TabsContent>
+      <TabsContent value="consultados"><PreciosConsultados /></TabsContent>
     </Tabs>
   );
 }

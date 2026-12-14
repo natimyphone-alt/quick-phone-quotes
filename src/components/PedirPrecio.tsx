@@ -123,6 +123,82 @@ function Respondidos({ lista, onCambio }: { lista: any[]; onCambio: () => void }
   );
 }
 
+// Base de precios ya consultados: la ven todos. Vigente hasta 15 días.
+export function PreciosConsultados() {
+  const { isAdmin, rol } = useAuth();
+  const admin = isAdmin || rol === "administrador";
+  const [lista, setLista] = useState<any[] | null>(null);
+  const [q, setQ] = useState("");
+  const [r, setR] = useState(0);
+  const [enviando, setEnviando] = useState<number | null>(null);
+  useEffect(() => {
+    db.rpc("precio_base").then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+  }, [r]);
+  const palabras = sinTildes(q).split(/\s+/).filter(Boolean);
+  const visibles = (lista || []).filter(p => {
+    const texto = sinTildes([p.marca, p.modelo, p.repuesto].join(" "));
+    return palabras.every(w => texto.includes(w));
+  });
+  const confirmar = async (p: any) => {
+    setEnviando(p.id);
+    let vendedor = "";
+    try { vendedor = localStorage.getItem(CLAVE_VENDEDOR) || ""; } catch { /* sin almacenamiento */ }
+    const { error } = await db.rpc("precio_confirmar", { p_id: p.id, p_pedido_por: vendedor });
+    setEnviando(null);
+    if (error) return toast.error(error.message);
+    toast.success("Listo: pedimos confirmar el precio. Te avisamos cuando responda administración.");
+    setR(x => x + 1);
+  };
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">Precios consultados</h2>
+        <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Precios que ya pasó administración. Valen por 15 días: después hay que confirmar si siguen vigentes.</p>
+      <div className="relative">
+        <Input placeholder="Buscar modelo o repuesto (ej: A04, iphone 11 pin)" value={q} onChange={e => setQ(e.target.value)} className="pr-9" />
+        {q && (
+          <button type="button" onClick={() => setQ("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" aria-label="Borrar búsqueda">
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+      {lista === null && <p className="text-muted-foreground">Cargando...</p>}
+      {lista && visibles.length === 0 && <p className="text-sm text-muted-foreground">{q ? "No hay precios de eso todavía: pedilo en la solapa Pedir precio." : "Todavía no hay precios consultados."}</p>}
+      {visibles.map(p => (
+        <Card key={p.id} className={p.vigente ? "" : "border-warning/60"}>
+          <CardContent className="p-3 space-y-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-base">{p.marca} {p.modelo}</span>
+              <Badge variant="outline">{p.repuesto}</Badge>
+              {p.vigente
+                ? <Badge className="bg-success text-success-foreground">Vigente</Badge>
+                : <Badge className="bg-warning text-warning-foreground">Consultar si sigue vigente</Badge>}
+            </div>
+            <div className="rounded-md border p-2 space-y-1 bg-muted/40">
+              {(p.opciones || []).map((o: any, i: number) => (
+                <div key={i} className="flex justify-between gap-2"><span>{o.calidad || `Opción ${i + 1}`}</span><b className={p.vigente ? "" : "text-muted-foreground"}>{plata(o.precio)}</b></div>
+              ))}
+              {p.comentario && <div className="italic">{p.comentario}</div>}
+              <div className="text-xs text-muted-foreground">
+                Pasado el {fechaHora(p.respondido_at)} · {p.dias === 0 ? "hoy" : p.dias === 1 ? "hace 1 día" : `hace ${p.dias} días`}
+              </div>
+            </div>
+            {!p.vigente && !admin && (
+              p.confirmando
+                ? <p className="text-xs font-semibold text-muted-foreground">Ya se pidió confirmar este precio: esperando respuesta.</p>
+                : <Button size="sm" className="w-full" disabled={enviando === p.id} onClick={() => confirmar(p)}>
+                    <Send className="w-4 h-4 mr-1" />{enviando === p.id ? "Enviando..." : "Confirmar precio"}
+                  </Button>
+            )}
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export function FormPedido({ precarga, onPedido, conTitulo = true }: { precarga?: Precarga | null; onPedido: () => void; conTitulo?: boolean }) {
   const [marca, setMarca] = useState(precarga?.marca || "");
   const [modelo, setModelo] = useState(precarga?.modelo || "");
@@ -222,10 +298,25 @@ function TarjetaPedido({ p, admin, onCambio }: { p: any; admin: boolean; onCambi
           <Badge variant="outline">{p.repuesto}</Badge>
           {p.local && <Badge variant="outline">{p.local}</Badge>}
           {p.orden_numero && <Badge className="bg-primary text-primary-foreground">Orden {p.orden_numero}</Badge>}
+          {p.anterior_at && <Badge variant="outline" className="border-primary text-primary">Confirmar precio</Badge>}
           {p.respondido_at ? <Badge className="bg-success text-success-foreground">Respondido</Badge> : <Badge className="bg-warning text-warning-foreground">Esperando precio</Badge>}
           {esNuevo(p.created_at, p.respondido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
         </div>
         <div className="text-xs text-muted-foreground">Pedido {fechaHora(p.created_at)}{p.pedido_por ? ` · ${p.pedido_por}` : ""}</div>
+
+        {p.anterior_at && !p.respondido_at && (
+          <div className="rounded-md border border-dashed p-2 space-y-1">
+            <div className="text-xs text-muted-foreground">Precio anterior ({fechaHora(p.anterior_at)}):</div>
+            {(p.anterior_opciones || []).map((o: any, i: number) => (
+              <div key={i} className="flex justify-between gap-2"><span>{o.calidad || `Opción ${i + 1}`}</span><b>{plata(o.precio)}</b></div>
+            ))}
+            {admin && (
+              <Button size="sm" variant="outline" onClick={() => setOps((p.anterior_opciones || []).slice(0, 3).map((o: any) => ({ calidad: o.calidad || "", precio: String(Math.round(Number(o.precio) || 0)) })))}>
+                Sigue igual (cargar estos precios)
+              </Button>
+            )}
+          </div>
+        )}
 
         {p.respondido_at && (
           <div className="rounded-md border p-2 space-y-1 bg-muted/40">
