@@ -76,13 +76,46 @@ const tecTermino = (e?: string | null) => e === "terminado" || e === "sin_soluci
 // Tipo de reparación: define a qué taller va la orden
 const AREAS: [string, string, string][] = [
   ["hard", "HARD", "Va directo a Rigo"],
-  ["soft", "SOFT", "La maneja administración"],
+  ["soft", "SOFT", "Va directo al técnico SOFT"],
   ["pc", "PC", "Va directo a Ariel"],
   ["iphone", "IPHONE", "La maneja administración"],
 ];
 const AREA_TXT: Record<string, string> = { hard: "HARD", soft: "SOFT", pc: "PC", iphone: "IPHONE" };
-const AREA_DESTINO: Record<string, string> = { hard: "Enviada a Rigo (técnico)", soft: "Enviada a administración", pc: "Enviada a Ariel (PC)", iphone: "Enviada a administración" };
+const AREA_DESTINO: Record<string, string> = { hard: "Enviada a Rigo (técnico)", soft: "Enviada al técnico SOFT", pc: "Enviada a Ariel (PC)", iphone: "Enviada a administración" };
 // Muestra los links como links (para lo que manda Ariel)
+// SOFT: precio regular según la gama del equipo
+const SOFT_PRECIO = { baja: 65000, alta: 95000 } as const;
+const normal = (t: any) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+function gamaSoft(marca: any, modelo: any): "baja" | "alta" | null {
+  const m = normal(marca);
+  let mod = normal(modelo);
+  const samsung = m.includes("samsung") || /^galaxy\b/.test(mod);
+  const moto = m.includes("motorola") || m === "moto" || /^moto\b/.test(mod);
+  if (samsung) {
+    mod = mod.replace(/^(samsung\s*)?(galaxy\s*)?/, "").replace(/^sm-?/, "").trim();
+    if (/^(s\s*\d|note|z\s*(flip|fold)|z\d)/.test(mod)) return "alta";
+    if (/^[amj]\s*\d/.test(mod)) return "baja";
+    return null;
+  }
+  if (moto) {
+    mod = mod.replace(/^(motorola\s*)?(moto\s*)?/, "").trim();
+    if (/^(edge|razr)/.test(mod)) return "alta";
+    if (/^([eg]\s*\d|g\s*(power|play|stylus|pure|fast|plus)|e\s*(plus|play)|one)/.test(mod)) return "baja";
+    return null;
+  }
+  // Xiaomi: Redmi común baja · Redmi Note, Poco y Xiaomi con número alta
+  const todo = `${m} ${mod}`.replace(/\s+/g, " ");
+  if (/xiaomi|redmi|poco|\bmi\b/.test(todo)) {
+    if (/redmi\s*note|\bnote\b|poco/.test(todo)) return "alta";
+    if (/redmi/.test(todo)) return "baja";
+    return "alta";
+  }
+  // Marcas de gama baja
+  if (/\b(tcl|alcatel|zte|nokia|infinix|tecno|itel)\b/.test(todo)) return "baja";
+  return null;
+}
+const textoGama = (g: "baja" | "alta" | null) => g ? `Precio regular gama ${g}: ${plata(SOFT_PRECIO[g])}` : "Sin precio regular";
+
 function ConLinks({ texto }: { texto?: string | null }) {
   if (!texto) return null;
   const partes = texto.split(/(https?:\/\/[^\s]+)/g);
@@ -347,7 +380,8 @@ function OrdenesPage() {
           <TabsTrigger value="terminada">Terminadas</TabsTrigger>
           <TabsTrigger value="entregada">Entregadas</TabsTrigger>
           <TabsTrigger value="repuestos">Repuestos</TabsTrigger>
-          {esAdmin && <TabsTrigger value="mi_taller">Mi taller (SOFT/IPHONE)</TabsTrigger>}
+          {esAdmin && <TabsTrigger value="mi_taller">Mi taller (IPHONE)</TabsTrigger>}
+          {esAdmin && <TabsTrigger value="soft">SOFT (precio)</TabsTrigger>}
           {esAdmin && <TabsTrigger value="pc">PC (Ariel)</TabsTrigger>}
           {esAdmin && <TabsTrigger value="liquidaciones">Liquidaciones</TabsTrigger>}
         </TabsList>
@@ -357,6 +391,7 @@ function OrdenesPage() {
         ))}
         <TabsContent value="repuestos"><Repuestos ses={ses} recarga={recarga} onCambio={recargar} /></TabsContent>
         {esAdmin && <TabsContent value="mi_taller"><PantallaTecnico admin /></TabsContent>}
+        {esAdmin && <TabsContent value="soft"><PCAdmin area="soft" /></TabsContent>}
         {esAdmin && <TabsContent value="pc"><PCAdmin /></TabsContent>}
         {esAdmin && <TabsContent value="liquidaciones"><LiquidacionesAdmin /></TabsContent>}
       </Tabs>
@@ -663,6 +698,16 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
   useEffect(() => { cargarLocales().then(setLocales); }, []);
   const set = (k: keyof typeof VACIO, v: string) => setF(x => ({ ...x, [k]: v }));
   const esRep = f.tipo_ingreso === "reparacion";
+  const gama = f.area === "soft" ? gamaSoft(f.equipo_marca, f.equipo_modelo) : null;
+  // SOFT: el presupuesto se completa solo con el precio regular (si no escribieron otro)
+  useEffect(() => {
+    if (f.area !== "soft" || !gama || !esRep) return;
+    const auto = String(SOFT_PRECIO[gama]);
+    const otros = Object.values(SOFT_PRECIO).map(String);
+    if (!f.presupuesto || otros.includes(String(aNumero(f.presupuesto) ?? ""))) {
+      if (f.presupuesto !== auto) setF(x => ({ ...x, presupuesto: auto }));
+    }
+  }, [f.area, gama, esRep]);
 
   // Busca clientes de órdenes anteriores por teléfono o nombre
   const buscarCliente = async (t: string) => {
@@ -806,6 +851,13 @@ function NuevaOrden({ ses, onCreada }: { ses: Ses; onCreada: () => void }) {
               </button>
             ))}
           </div>
+          {f.area === "soft" && (f.equipo_marca || f.equipo_modelo) && (
+            <p className={`text-sm rounded-md border p-2 ${gama ? "border-success bg-success/10" : "border-warning bg-warning/10"}`}>
+              {gama
+                ? <><b>{textoGama(gama)}</b>. {esRep ? "Ya se cargó en el presupuesto." : "Si es reparación, elegí \"Reparación con presupuesto\" y se carga solo."}</>
+                : <><b>Este modelo no tiene precio regular.</b> Cargala "Para diagnóstico": el técnico la cotiza y administración te manda el presupuesto.</>}
+            </p>
+          )}
         </div>
 
         <Seccion titulo="Cómo ingresa" />
@@ -1083,7 +1135,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
     <Dialog open onOpenChange={v => !v && onClose()}>
       <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Orden {o.numero} · {equipoDe(o)}{o.area ? ` · ${AREA_TXT[o.area]}` : ""}</DialogTitle></DialogHeader>
-        {o.area === "pc" && <PresupuestoPCLocal o={o} onCambio={leer} />}
+        {(o.area === "pc" || o.area === "soft") && <PresupuestoPCLocal o={o} onCambio={leer} />}
         {o.estado === "en_taller" && (
           pidiendo ? (
             <div className="rounded-md border-2 border-primary p-3 space-y-2">
@@ -1301,11 +1353,13 @@ function Entregar({ o, ses, onListo, actualizar }: { o: any; ses: Ses; onListo: 
   const [conCliente, setConCliente] = useState(false);
   const [fotos, setFotos] = useState<File[]>([]);
   const [g, setG] = useState(false);
+  // Si no se reparó (sin solución / no se hace) no se pide la prueba de funciones
+  const noSale = o.resultado === "sin_solucion";
   const ok = async () => {
     const falta: string[] = [];
     if (fotos.length === 0) falta.push("fotos de salida");
-    if (!Object.values(pruebas).some(Boolean)) falta.push("prueba de funciones");
-    if (!conCliente) falta.push("confirmar que se probó con el cliente");
+    if (!noSale && !Object.values(pruebas).some(Boolean)) falta.push("prueba de funciones");
+    if (!noSale && !conCliente) falta.push("confirmar que se probó con el cliente");
     if ((aNumero(e.saldo) || 0) > 0 && !e.saldo_forma_pago) falta.push("forma de pago del saldo");
     if (!e.retira_nombre.trim()) falta.push("quién retira");
     if (!e.retira_dni.trim()) falta.push("DNI de quien retira");
@@ -1324,6 +1378,11 @@ function Entregar({ o, ses, onListo, actualizar }: { o: any; ses: Ses; onListo: 
   };
   return (
     <Card><CardContent className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {noSale ? (
+        <p className="sm:col-span-2 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-sm">
+          El equipo sale <b>{o.no_se_hace_at ? "sin hacer (no se hace)" : "sin solución"}</b>: no hace falta la prueba de funciones.
+        </p>
+      ) : (<>
       <div className="sm:col-span-2 space-y-1">
         <Label>Prueba de funciones con el cliente *</Label>
         <div className="grid grid-cols-2 gap-2">
@@ -1334,10 +1393,11 @@ function Entregar({ o, ses, onListo, actualizar }: { o: any; ses: Ses; onListo: 
           ))}
         </div>
       </div>
-      <F label="Observaciones de la prueba" full><Input value={e.prueba_obs} onChange={x => setE({ ...e, prueba_obs: x.target.value })} /></F>
       <label className="sm:col-span-2 flex items-center gap-2 text-sm font-medium">
         <Checkbox checked={conCliente} onCheckedChange={v => setConCliente(!!v)} />Probé el equipo delante del cliente
       </label>
+      </>)}
+      <F label={noSale ? "Observaciones (opcional)" : "Observaciones de la prueba"} full><Input value={e.prueba_obs} onChange={x => setE({ ...e, prueba_obs: x.target.value })} /></F>
       <div className="sm:col-span-2"><Label>Fotos de salida *</Label></div>
       <Fotos fotos={fotos} setFotos={setFotos} texto="Sacar fotos de cómo sale" />
       <F label={`Saldo${o.sena ? ` (seña ${plata(o.sena)})` : ""}`}><Input inputMode="decimal" value={e.saldo} onChange={x => setE({ ...e, saldo: x.target.value })} /></F>
@@ -1405,7 +1465,8 @@ function alertaTaller(o: any): "" | "amarillo" | "rojo" {
   return h >= 48 ? "rojo" : h >= 24 ? "amarillo" : "";
 }
 
-function PantallaTecnico({ admin = false }: { admin?: boolean }) {
+function PantallaTecnico({ admin = false, soft = false }: { admin?: boolean; soft?: boolean }) {
+  const conLiquidacion = !admin && !soft;
   const [localSel, setLocalSel] = useState("");
   const [ver, setVer] = useState<"ingresado" | "repuesto" | "terminado" | "liquidacion">("ingresado");
   const [todas, setTodas] = useState<any[]>([]);
@@ -1420,7 +1481,7 @@ function PantallaTecnico({ admin = false }: { admin?: boolean }) {
       setTodas(data || []);
       setCargando(false);
     });
-    if (!admin) db.rpc("tecnico_liquidacion_pendiente").then(({ data }: any) => setPendLiq(data || []));
+    if (conLiquidacion) db.rpc("tecnico_liquidacion_pendiente").then(({ data }: any) => setPendLiq(data || []));
   }, [r]);
   const grupo = (o: any) => tecTermino(o.tecnico_estado) ? "terminado" : esperaRepuesto(o) ? "repuesto" : "ingresado";
   const q = buscar.trim().toLowerCase();
@@ -1431,13 +1492,13 @@ function PantallaTecnico({ admin = false }: { admin?: boolean }) {
     .sort((a, b) => ver === "ingresado" ? peso(a) - peso(b) || String(a.tecnico_asignada_at).localeCompare(String(b.tecnico_asignada_at)) : 0)
     .filter(o => ver !== "terminado" || !q || [o.numero, o.equipo_marca, o.equipo_modelo, o.local].join(" ").toLowerCase().includes(q));
   const cuenta = (g: string) => todas.filter(o => esDelLocal(o, localSel) && grupo(o) === g && (g !== "terminado" || o.estado === "en_taller")).length;
-  const avisoLiquidacion = !admin && puedeEnviarLiquidacion(pendLiq) && ver !== "liquidacion";
+  const avisoLiquidacion = conLiquidacion && puedeEnviarLiquidacion(pendLiq) && ver !== "liquidacion";
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {admin
-          ? <p className="text-sm text-muted-foreground">Órdenes SOFT e IPHONE: cargá el diagnóstico y marcá Terminado o Sin solución, igual que el técnico.</p>
-          : <h1 className="text-2xl font-bold">Taller</h1>}
+          ? <p className="text-sm text-muted-foreground">Órdenes IPHONE: cargá el diagnóstico y marcá Terminado o Sin solución, igual que el técnico.</p>
+          : <h1 className="text-2xl font-bold">{soft ? "Taller SOFT" : "Taller"}</h1>}
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
       {avisoLiquidacion && (
@@ -1449,7 +1510,7 @@ function PantallaTecnico({ admin = false }: { admin?: boolean }) {
       )}
       {ver !== "liquidacion" && <PestanasTaller ordenes={todas} valor={localSel} onCambio={setLocalSel} />}
       <Tabs value={ver} onValueChange={v => setVer(v as any)}>
-        <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${admin ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
+        <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${conLiquidacion ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
           <TabsTrigger value="ingresado">
             Ingresado ({cuenta("ingresado")})
             {todas.some(o => alertaTaller(o) === "rojo") ? <span className="ml-1 w-2 h-2 rounded-full bg-destructive inline-block" />
@@ -1457,7 +1518,7 @@ function PantallaTecnico({ admin = false }: { admin?: boolean }) {
           </TabsTrigger>
           <TabsTrigger value="repuesto">Esperando repuesto ({cuenta("repuesto")})</TabsTrigger>
           <TabsTrigger value="terminado">Terminados</TabsTrigger>
-          {!admin && <TabsTrigger value="liquidacion">Liquidación</TabsTrigger>}
+          {conLiquidacion && <TabsTrigger value="liquidacion">Liquidación</TabsTrigger>}
         </TabsList>
       </Tabs>
       {ver === "liquidacion" ? <LiquidacionTecnico onCambio={() => setR(x => x + 1)} /> : (
@@ -1480,12 +1541,12 @@ function PantallaTecnico({ admin = false }: { admin?: boolean }) {
   );
 }
 
-// El técnico entra a su taller según su área (Rigo: HARD · Ariel: PC)
+// El técnico entra a su taller según su área (Rigo: HARD · Ariel: PC · técnico SOFT)
 function TallerSegunArea() {
   const [area, setArea] = useState<string | null>(null);
   useEffect(() => { db.rpc("tec_mi_area").then(({ data }: any) => setArea(data || "hard")); }, []);
   if (area === null) return <p className="text-muted-foreground">Cargando...</p>;
-  return area === "pc" ? <PantallaPC /> : <PantallaTecnico />;
+  return area === "pc" ? <PantallaPC /> : area === "soft" ? <PantallaTecnico soft /> : <PantallaTecnico />;
 }
 
 // ------------------------------------------------------------------
@@ -1635,11 +1696,11 @@ function OrdenPC({ o, onCambio }: { o: any; onCambio: () => void }) {
 }
 
 // Administradores: órdenes de PC (lo que mandó Ariel → presupuesto final al local)
-function PCAdmin() {
+function PCAdmin({ area = "pc" }: { area?: "pc" | "soft" }) {
   const [lista, setLista] = useState<any[] | null>(null);
   const [r, setR] = useState(0);
   useEffect(() => {
-    db.rpc("pc_admin_lista").then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
+    db.rpc("pc_admin_lista", { p_area: area }).then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
   }, [r]);
   if (lista === null) return <p className="text-sm text-muted-foreground">Cargando...</p>;
   const pendientes = lista.filter(o => o.tecnico_enviado_at && !o.enviado_local_at).length;
@@ -1649,13 +1710,15 @@ function PCAdmin() {
         <p className="text-sm">{pendientes ? <b>{pendientes} presupuesto(s) para mandar al local</b> : "No hay presupuestos pendientes."}</p>
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
-      {lista.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay órdenes de PC.</p>}
-      {lista.map(o => <PCAdminOrden key={o.id} o={o} onCambio={() => setR(x => x + 1)} />)}
+      {area === "soft" && <p className="text-xs text-muted-foreground">Órdenes SOFT que el técnico marcó "No es precio regular". Ponés el presupuesto final y lo mandás al local (los vendedores no ven la mano de obra).</p>}
+      {lista.length === 0 && <p className="text-sm text-muted-foreground">{area === "soft" ? "Todavía no hay órdenes SOFT sin precio regular." : "Todavía no hay órdenes de PC."}</p>}
+      {lista.map(o => <PCAdminOrden key={o.id} o={o} area={area} onCambio={() => setR(x => x + 1)} />)}
     </div>
   );
 }
 
-function PCAdminOrden({ o, onCambio }: { o: any; onCambio: () => void }) {
+function PCAdminOrden({ o, area = "pc", onCambio }: { o: any; area?: "pc" | "soft"; onCambio: () => void }) {
+  const tecnico = area === "soft" ? "el técnico SOFT" : "Ariel";
   const [final, setFinal] = useState<string>(o.presupuesto_final != null ? String(Math.round(o.presupuesto_final)) : "");
   const [nota, setNota] = useState<string>(o.presupuesto_nota || "");
   const [editar, setEditar] = useState(false);
@@ -1670,7 +1733,7 @@ function PCAdminOrden({ o, onCambio }: { o: any; onCambio: () => void }) {
     setEditar(false);
     onCambio();
   };
-  const estadoTxt = !o.tecnico_enviado_at ? ["Ariel todavía no diagnosticó", ""]
+  const estadoTxt = !o.tecnico_enviado_at ? [`${tecnico === "Ariel" ? "Ariel" : "El técnico"} todavía no diagnosticó`, ""]
     : !o.enviado_local_at ? ["Para mandar presupuesto al local", "bg-warning text-warning-foreground"]
     : !o.respuesta ? ["Esperando respuesta del cliente", ""]
     : o.respuesta === "acepto" ? ["Cliente aceptó", "bg-success text-success-foreground"] : ["Cliente no aceptó", "bg-destructive text-destructive-foreground"];
@@ -1688,9 +1751,11 @@ function PCAdminOrden({ o, onCambio }: { o: any; onCambio: () => void }) {
         <div><b>Falla:</b> {o.falla}</div>
         {o.tecnico_enviado_at && (
           <div className="rounded-md border p-2 space-y-1 bg-muted/40">
-            <div className="text-xs font-semibold">Lo que mandó Ariel · {fecha(o.tecnico_enviado_at)}</div>
-            <div><b>Diagnóstico:</b> {o.diagnostico}</div>
-            <div><b>Repuesto:</b> {o.repuesto ? <ConLinks texto={o.repuesto} /> : "No lleva"}</div>
+            <div className="text-xs font-semibold">Lo que mandó {tecnico} · {fecha(o.tecnico_enviado_at)}</div>
+            {o.diagnostico && <div><b>Diagnóstico:</b> {o.diagnostico}</div>}
+            {area === "soft"
+              ? <div><b>Detalle de la reparación:</b> <ConLinks texto={o.repuesto} /></div>
+              : <div><b>Repuesto:</b> {o.repuesto ? <ConLinks texto={o.repuesto} /> : "No lleva"}</div>}
             <div><b>Mano de obra:</b> {plata(o.mano_obra)}</div>
           </div>
         )}
@@ -1729,7 +1794,7 @@ function PresupuestoPCLocal({ o, onCambio }: { o: any; onCambio: () => void }) {
     db.rpc("pc_presupuesto", { p_id: o.id }).then(({ data }: any) => setP((data || [])[0] || null));
   }, [o.id, r]);
   if (p === undefined) return null;
-  if (!p) return <div className="rounded-md border p-3 text-sm text-muted-foreground">PC: esperando el diagnóstico y presupuesto de administración.</div>;
+  if (!p) return o.area === "soft" ? null : <div className="rounded-md border p-3 text-sm text-muted-foreground">PC: esperando el diagnóstico y presupuesto de administración.</div>;
   const responder = async (acepto: boolean) => {
     if (!nombreR.trim()) return toast.error("Escribí tu nombre");
     if (!confirm(acepto ? "¿El cliente ACEPTÓ el presupuesto?" : "¿El cliente NO aceptó el presupuesto?")) return;
@@ -1740,7 +1805,7 @@ function PresupuestoPCLocal({ o, onCambio }: { o: any; onCambio: () => void }) {
   };
   return (
     <div className={`rounded-md border-2 p-3 space-y-2 text-sm ${p.respuesta ? "" : "border-warning"}`}>
-      <div className="font-semibold">Presupuesto PC: {plata(p.presupuesto_final)}</div>
+      <div className="font-semibold">Presupuesto {AREA_TXT[o.area] || "PC"}: {plata(p.presupuesto_final)}</div>
       {p.presupuesto_nota && <div>{p.presupuesto_nota}</div>}
       <div className="text-xs text-muted-foreground">Enviado por administración {fecha(p.enviado_local_at)}</div>
       {p.respuesta ? (
@@ -1783,6 +1848,24 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
   const terminada = tecTermino(o.tecnico_estado);
   const enTaller = o.estado === "en_taller";
   const alerta = alertaTaller(o);
+  // SOFT: precio regular o "No es precio regular" (cotiza el técnico)
+  const esSoft = o.area === "soft";
+  const gama = esSoft ? gamaSoft(o.equipo_marca, o.equipo_modelo) : null;
+  const [cotizando, setCotizando] = useState(false);
+  const [cotDet, setCotDet] = useState<string>(o.cot_detalle || "");
+  const [cotMo, setCotMo] = useState<string>(o.cot_mano_obra != null ? String(Math.round(o.cot_mano_obra)) : "");
+  const esperaCliente = esSoft && !!o.cot_enviado_at && o.cot_respuesta !== "acepto";
+  const cotizar = async () => {
+    if (!cotDet.trim()) return toast.error("Escribí el detalle de la reparación");
+    if (!(Number(cotMo) > 0)) return toast.error("Poné el precio de tu mano de obra");
+    setG(true);
+    const { error } = await db.rpc("soft_cotizar", { p_id: o.id, p_detalle: cotDet, p_mano_obra: Number(cotMo) });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success("Enviado a administración: te avisamos cuando el cliente responda");
+    setCotizando(false);
+    onCambio();
+  };
   const enviar = async (estado: string | null, ok: string, rutas: string[] | null = null) => {
     if (estado && estado !== "ingresado" && !diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar");
     setG(true);
@@ -1833,6 +1916,8 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
           {terminada && <Badge className={o.tecnico_estado === "terminado" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}>{tecTexto(o.tecnico_estado)}</Badge>}
           {terminada && <Badge variant="outline">{enTaller ? "Esperando revisión del local" : o.estado === "terminada" ? "Revisada por el local" : "Entregada"}</Badge>}
           {o.liquidada && <Badge variant="outline">Liquidada</Badge>}
+          {esSoft && !o.cot_enviado_at && <Badge variant="outline" className={gama ? "border-success text-success" : "border-warning"}>{gama ? `Precio regular · gama ${gama}` : "Sin precio regular: cotizalo"}</Badge>}
+          {esSoft && o.cot_enviado_at && <Badge variant="outline" className="border-primary text-primary">No es precio regular</Badge>}
         </div>
         <div className="text-lg font-semibold">{o.equipo_tipo} {[o.equipo_marca, o.equipo_modelo].filter(Boolean).join(" ")}</div>
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 text-sm">
@@ -1856,6 +1941,37 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
           )}
         </div>
         {!terminada && o.repuesto_estado && <Recorrido o={o} />}
+        {esSoft && o.cot_enviado_at && (
+          <div className="rounded-md border p-3 text-sm space-y-1">
+            <div><b>Detalle que mandaste:</b> {o.cot_detalle}</div>
+            <div><b>Tu mano de obra:</b> {plata(o.cot_mano_obra)}</div>
+            <div className="text-xs text-muted-foreground">Enviado a administración {fecha(o.cot_enviado_at)}</div>
+            {o.cot_respuesta
+              ? <div className={`rounded-md px-3 py-2 font-semibold ${o.cot_respuesta === "acepto" ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}`}>
+                  {o.cot_respuesta === "acepto" ? "✅ El cliente confirmó: seguí con la reparación" : "❌ El cliente no confirmó: marcala Sin solución"} · {fecha(o.cot_respuesta_at)}
+                </div>
+              : <div className="font-semibold">Esperando la respuesta del cliente</div>}
+          </div>
+        )}
+        {esSoft && enTaller && !terminada && o.cot_respuesta !== "acepto" && (
+          cotizando ? (
+            <div className="rounded-md border-2 border-primary p-3 space-y-3">
+              <div className="font-semibold">No es precio regular</div>
+              <p className="text-xs text-muted-foreground">Lo ven solo Nati y Vane. Ellas arman el presupuesto final y se lo mandan al local.</p>
+              <F label="Detalle de la reparación"><Textarea rows={3} value={cotDet} onChange={e => setCotDet(e.target.value)} placeholder="Ej: cambio de flex de carga + actualización de software" /></F>
+              <F label="Tu mano de obra ($)"><Input inputMode="numeric" className="w-40" value={cotMo} onChange={e => setCotMo(e.target.value.replace(/[^\d]/g, ""))} /></F>
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={g} onClick={cotizar}><Send className="w-4 h-4 mr-1" />{o.cot_enviado_at ? "Volver a enviar" : "Enviar a administración"}</Button>
+                <Button variant="ghost" disabled={g} onClick={() => setCotizando(false)}>Cancelar</Button>
+              </div>
+              {o.cot_enviado_at && <p className="text-xs text-muted-foreground">Si lo volvés a enviar, administración tiene que mandar el presupuesto de nuevo.</p>}
+            </div>
+          ) : (
+            <Button variant="outline" className="w-full border-primary text-primary" onClick={() => setCotizando(true)}>
+              {o.cot_enviado_at ? "Corregir lo que mandé (no es precio regular)" : "No es precio regular"}
+            </Button>
+          )
+        )}
         {!terminada && esperaRepuesto(o) && (
           <Button onClick={llego} disabled={g} className="w-full h-12 text-base" variant="secondary">
             <CheckCircle2 className="w-5 h-5 mr-2" />Llegó el repuesto
@@ -1886,7 +2002,8 @@ function OrdenTecnico({ o, onCambio }: { o: any; onCambio: () => void }) {
             ) : (
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" disabled={g || diag === (o.diagnostico || "")} onClick={() => enviar(null, "Diagnóstico guardado")}>Guardar diagnóstico</Button>
-                <Button disabled={g} onClick={() => { if (!diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar"); setTerminando(true); }}>Terminado</Button>
+                <Button disabled={g || esperaCliente} title={esperaCliente ? "Esperá que el cliente acepte el presupuesto" : undefined}
+                  onClick={() => { if (!diag.trim()) return toast.error("Escribí el diagnóstico antes de terminar"); setTerminando(true); }}>Terminado</Button>
                 <Button disabled={g} variant="destructive" onClick={() => enviar("sin_solucion", "Marcada sin solución")}>Sin solución</Button>
               </div>
             )}
