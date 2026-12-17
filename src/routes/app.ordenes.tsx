@@ -1077,6 +1077,37 @@ function Repuestos({ ses, recarga, onCambio }: { ses: Ses; recarga: number; onCa
 }
 
 // ------------------------------------------------------------------
+// Cambiar el área de una orden en taller (solo Nati)
+// ------------------------------------------------------------------
+function CambiarArea({ o, onCambio }: { o: any; onCambio: () => void }) {
+  const { user } = useAuth();
+  const [area, setArea] = useState<string>(o.area || "");
+  const [g, setG] = useState(false);
+  if ((user?.email || "").toLowerCase() !== "natimyphone@gmail.com") return null;
+  const cambiar = async () => {
+    if (!area || area === o.area) return;
+    if (!confirm(`¿Pasar la orden ${o.numero} de ${AREA_TXT[o.area] || "sin área"} a ${AREA_TXT[area]}?\n\nLe va a llegar al técnico de ${AREA_TXT[area]} como orden nueva.`)) return;
+    setG(true);
+    const { error } = await db.rpc("orden_cambiar_area", { p_id: o.id, p_area: area });
+    setG(false);
+    if (error) return toast.error(error.message);
+    toast.success(`Orden pasada a ${AREA_TXT[area]}`);
+    onCambio();
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed p-2 text-sm">
+      <span className="text-muted-foreground">Área:</span>
+      {AREAS.map(([v, t]) => (
+        <button key={v} type="button" onClick={() => setArea(v)}
+          className={`px-2.5 py-1 rounded-md border text-xs font-semibold ${area === v ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-muted"}`}>
+          {t}
+        </button>
+      ))}
+      {area !== (o.area || "") && <Button size="sm" disabled={g} onClick={cambiar}>{g ? "Cambiando..." : "Cambiar área"}</Button>}
+    </div>
+  );
+}
+
 // Detalle de una orden
 // ------------------------------------------------------------------
 function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; ses: Ses; local: string; onClose: () => void; onCambio: () => void }) {
@@ -1135,6 +1166,7 @@ function DetalleOrden({ orden, ses, local, onClose, onCambio }: { orden: any; se
     <Dialog open onOpenChange={v => !v && onClose()}>
       <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Orden {o.numero} · {equipoDe(o)}{o.area ? ` · ${AREA_TXT[o.area]}` : ""}</DialogTitle></DialogHeader>
+        {o.estado === "en_taller" && <CambiarArea o={o} onCambio={() => { leer(); onCambio(); }} />}
         {(o.area === "pc" || o.area === "soft") && <PresupuestoPCLocal o={o} onCambio={leer} />}
         {o.estado === "en_taller" && (
           pidiendo ? (
