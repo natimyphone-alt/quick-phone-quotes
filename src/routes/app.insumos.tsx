@@ -13,7 +13,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useEsNuevo } from "@/lib/novedades";
-import { CheckCircle2, RefreshCw, Send } from "lucide-react";
+import { CheckCircle2, MessageCircle, RefreshCw, Send } from "lucide-react";
+import { abrirWhatsApp } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/app/insumos")({
   component: () => <SoloSi seccion="insumos"><InsumosPage /></SoloSi>,
@@ -33,6 +34,20 @@ const BOLSAS = [
   "Bolsa friselina 20x25", "Bolsa friselina 45x40", "Bolsas de residuos", "Bolsas de cartulina",
   "Bolsa polietileno 25x35", "Bolsa polietileno 40x50",
 ];
+// Ceci hace las compras: limpieza, librería y otros insumos (las bolsas no)
+const TEL_CECI = "5492995775158";
+const esDeCeci = (item: string) =>
+  [...LIMPIEZA, ...LIBRERIA].some(x => item === x || item.startsWith(x)) || item.startsWith("Ganchos de abrochadora") || item.startsWith("Tóner");
+const itemsCeci = (p: any) => (p.items || []).filter(esDeCeci) as string[];
+const tieneParaCeci = (p: any) => itemsCeci(p).length > 0 || !!(p.otros || "").trim();
+function mensajeCeci(p: any, local: string) {
+  const lineas = itemsCeci(p).map(i => `• ${i}`);
+  if ((p.otros || "").trim()) lineas.push(`• Otros: ${p.otros.trim()}`);
+  const cuando = new Date(p.created_at).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
+  return `Hola Ceci! *${local.toUpperCase()}* pidió:\n${lineas.join("\n")}\n\n(Pedido del ${cuando}${p.pedido_por ? ` · ${p.pedido_por}` : ""})`;
+}
+const enviarACeci = (p: any, local: string) => abrirWhatsApp(TEL_CECI, mensajeCeci(p, local));
+
 // Número de gancho de abrochadora de cada local
 function ganchoDe(local: string) {
   const n = local.toLowerCase();
@@ -86,13 +101,20 @@ function InsumosPage() {
     if (items.length === 0 && !otros.trim()) return toast.error("Tildá al menos un insumo o escribí en Otros");
     if (pideToner && !impresora.trim()) return toast.error("Escribí el modelo de la impresora para el tóner");
     setEnviando(true);
-    const { error } = await db.from("pedidos_insumos").insert({
+    const { data: nuevo, error } = await db.from("pedidos_insumos").insert({
       sucursal_id: Number(local), items, otros: otros.trim() || null,
       pedido_por: (typeof localStorage !== "undefined" && localStorage.getItem("pendientes_vendedor")) || nombre || user?.email,
-    });
+    }).select().single();
     setEnviando(false);
     if (error) return toast.error(error.message);
-    toast.success("Pedido enviado");
+    if (nuevo && tieneParaCeci(nuevo)) {
+      toast.success("Pedido enviado. Ahora mandáselo a Ceci por WhatsApp", {
+        duration: 15000,
+        action: { label: "Enviar a Ceci", onClick: () => enviarACeci(nuevo, nombreLocal(nuevo.sucursal_id)) },
+      });
+    } else {
+      toast.success("Pedido enviado");
+    }
     setTildados({}); setOtros(""); setGanchoNum(""); setImpresora(""); setR(x => x + 1);
   };
   const marcarEnviado = async (id: number) => {
@@ -183,6 +205,11 @@ function InsumosPage() {
             {p.estado === "pedido" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Pedidos por {p.marcado_por} · {fecha(p.marcado_at)}</div>}
             {p.estado === "enviado" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviado por {p.enviado_por} · {fecha(p.enviado_at)}</div>}
             <div className="flex flex-wrap gap-2">
+              {!deposito && p.estado !== "enviado" && tieneParaCeci(p) && (
+                <Button size="sm" variant="outline" className="border-success text-success" onClick={() => enviarACeci(p, nombreLocal(p.sucursal_id))}>
+                  <MessageCircle className="w-4 h-4 mr-1" />Enviar a Ceci
+                </Button>
+              )}
               {admin && p.estado === "pendiente" && <Button size="sm" variant="outline" onClick={() => marcarPedido(p.id)}>Marcar insumos pedidos</Button>}
               {(deposito || admin) && p.estado !== "enviado" && <Button size="sm" onClick={() => marcarEnviado(p.id)}><Send className="w-4 h-4 mr-1" />Marcar enviado</Button>}
             </div>
