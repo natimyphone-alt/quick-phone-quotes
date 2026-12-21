@@ -13,8 +13,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useEsNuevo } from "@/lib/novedades";
-import { CheckCircle2, MessageCircle, RefreshCw, Send } from "lucide-react";
 import { abrirWhatsApp } from "@/lib/whatsapp";
+import { CheckCircle2, MessageCircle, Minus, Plus, RefreshCw, Send } from "lucide-react";
 
 export const Route = createFileRoute("/app/insumos")({
   component: () => <SoloSi seccion="insumos"><InsumosPage /></SoloSi>,
@@ -34,19 +34,31 @@ const BOLSAS = [
   "Bolsa friselina 20x25", "Bolsa friselina 45x40", "Bolsas de residuos", "Bolsas de cartulina",
   "Bolsa polietileno 25x35", "Bolsa polietileno 40x50",
 ];
-// Ceci hace las compras: limpieza, librería y otros insumos (las bolsas no)
-const TEL_CECI = "5492995775158";
-const esDeCeci = (item: string) =>
-  [...LIMPIEZA, ...LIBRERIA].some(x => item === x || item.startsWith(x)) || item.startsWith("Ganchos de abrochadora") || item.startsWith("Tóner");
-const itemsCeci = (p: any) => (p.items || []).filter(esDeCeci) as string[];
-const tieneParaCeci = (p: any) => itemsCeci(p).length > 0 || !!(p.otros || "").trim();
-function mensajeCeci(p: any, local: string) {
-  const lineas = itemsCeci(p).map(i => `• ${i}`);
-  if ((p.otros || "").trim()) lineas.push(`• Otros: ${p.otros.trim()}`);
-  const cuando = new Date(p.created_at).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
-  return `Hola Ceci! *${local.toUpperCase()}* pidió:\n${lineas.join("\n")}\n\n(Pedido del ${cuando}${p.pedido_por ? ` · ${p.pedido_por}` : ""})`;
+
+// Proveedor de limpieza: un solo WhatsApp con todos los locales
+const TEL_LIMPIEZA = "5492994085284";
+const CUIT = "30-71956172-8";
+function direccionDe(local: string) {
+  const n = local.toLowerCase();
+  if (n.includes("avenida") || n.includes("argentina")) return "Avenida Argentina y San Martín, MyPhone";
+  if (n.includes("paseo")) return "Paseo de la Patagonia, 3er piso, local de MyPhone";
+  if (n.includes("roca")) return "Roca 98, MyPhone";
+  if (n.includes("perito") || n.includes("moreno")) return "Perito Moreno 101, local MyPhone";
+  return `MyPhone ${local}`;
 }
-const enviarACeci = (p: any, local: string) => abrirWhatsApp(TEL_CECI, mensajeCeci(p, local));
+
+// Cantidad guardada en el texto: "Lavandina x2"
+const separar = (item: string) => {
+  const m = item.match(/^(.*) x(\d+)$/);
+  return m ? { nombre: m[1], cant: Number(m[2]) } : { nombre: item, cant: 1 };
+};
+const esLimpieza = (item: string) => LIMPIEZA.includes(separar(item).nombre);
+const itemsLimpieza = (p: any) => (p.items || []).filter(esLimpieza) as string[];
+const itemsResto = (p: any) => (p.items || []).filter((i: string) => !esLimpieza(i)) as string[];
+// Pedidos de antes de separar por grupo
+const esViejo = (p: any) => p.tiene_limpieza == null && p.tiene_libreria == null;
+const conLimpieza = (p: any) => !esViejo(p) && !!p.tiene_limpieza;
+const conLibreria = (p: any) => esViejo(p) || !!p.tiene_libreria;
 
 // Número de gancho de abrochadora de cada local
 function ganchoDe(local: string) {
@@ -66,7 +78,7 @@ function InsumosPage() {
   const { user, rol, sucursalId, nombre } = useAuth();
   const [locales, setLocales] = useState<Local[]>([]);
   const [local, setLocal] = useState("");
-  const [tildados, setTildados] = useState<Record<string, boolean>>({});
+  const [cant, setCant] = useState<Record<string, number>>({});
   const [otros, setOtros] = useState("");
   const [ganchoNum, setGanchoNum] = useState("");
   const [enviando, setEnviando] = useState(false);
@@ -83,66 +95,108 @@ function InsumosPage() {
   }, []);
   useEffect(() => { if (!gestor && sucursalId) setLocal(String(sucursalId)); }, [gestor, sucursalId]);
   useEffect(() => {
-    db.from("pedidos_insumos").select("*").order("created_at", { ascending: false }).limit(60)
+    db.from("pedidos_insumos").select("*").order("created_at", { ascending: false }).limit(80)
       .then(({ data, error }: any) => { if (error) toast.error(error.message); setLista(data || []); });
   }, [r]);
 
   const nombreLocal = (id: any) => locales.find(l => l.id === String(id))?.nombre || "-";
   const gancho = local ? ganchoDe(nombreLocal(local)) : null;
   const itemGancho = `Ganchos de abrochadora${gancho ? ` N° ${gancho}` : ""}`;
-  // Si el local no tiene un número de gancho fijo, lo escriben
-  const pideToner = LIBRERIA.some(i => i.startsWith("Tóner") && tildados[i]);
-  const items = [...LIMPIEZA, ...LIBRERIA, itemGancho, ...BOLSAS].filter(i => tildados[i])
-    .map(i => (i === itemGancho && !gancho && ganchoNum.trim() ? `${i} N° ${ganchoNum.trim()}` : i))
-    .map(i => (i.startsWith("Tóner") && impresora.trim() ? `${i} (impresora: ${impresora.trim()})` : i));
+  const pideToner = LIBRERIA.some(i => i.startsWith("Tóner") && cant[i]);
+  const items = [...LIMPIEZA, ...LIBRERIA, itemGancho, ...BOLSAS].filter(i => cant[i] > 0)
+    .map(i => {
+      let t = i;
+      if (i === itemGancho && !gancho && ganchoNum.trim()) t = `${i} N° ${ganchoNum.trim()}`;
+      if (i.startsWith("Tóner") && impresora.trim()) t = `${i} (impresora: ${impresora.trim()})`;
+      return cant[i] > 1 ? `${t} x${cant[i]}` : t;
+    });
 
   const enviar = async () => {
     if (!local) return toast.error("Elegí el local");
     if (items.length === 0 && !otros.trim()) return toast.error("Tildá al menos un insumo o escribí en Otros");
     if (pideToner && !impresora.trim()) return toast.error("Escribí el modelo de la impresora para el tóner");
+    const limpieza = items.some(esLimpieza);
+    const libreria = items.some(i => !esLimpieza(i)) || !!otros.trim();
     setEnviando(true);
-    const { data: nuevo, error } = await db.from("pedidos_insumos").insert({
+    const { error } = await db.from("pedidos_insumos").insert({
       sucursal_id: Number(local), items, otros: otros.trim() || null,
+      tiene_limpieza: limpieza, tiene_libreria: libreria,
       pedido_por: (typeof localStorage !== "undefined" && localStorage.getItem("pendientes_vendedor")) || nombre || user?.email,
-    }).select().single();
+    });
     setEnviando(false);
     if (error) return toast.error(error.message);
-    if (nuevo && tieneParaCeci(nuevo)) {
-      toast.success("Pedido enviado. Ahora mandáselo a Ceci por WhatsApp", {
-        duration: 15000,
-        action: { label: "Enviar a Ceci", onClick: () => enviarACeci(nuevo, nombreLocal(nuevo.sucursal_id)) },
-      });
-    } else {
-      toast.success("Pedido enviado");
-    }
-    setTildados({}); setOtros(""); setGanchoNum(""); setImpresora(""); setR(x => x + 1);
+    toast.success("Pedido enviado");
+    setCant({}); setOtros(""); setGanchoNum(""); setImpresora(""); setR(x => x + 1);
   };
-  const marcarEnviado = async (id: number) => {
+  const marcarGrupo = async (id: number, grupo: "limpieza" | "libreria") => {
+    const txt = grupo === "limpieza" ? "la limpieza" : "la librería, bolsas y otros";
+    if (!confirm(`¿Marcar ${txt} de este pedido como enviado? Al local le llega el aviso.`)) return;
+    const { error } = await db.rpc("insumos_marcar_grupo", { p_id: id, p_grupo: grupo });
+    if (error) return toast.error(error.message);
+    toast.success("Marcado como enviado");
+    setR(x => x + 1);
+  };
+  const marcarEnviadoViejo = async (id: number) => {
     if (!confirm("¿Marcar este pedido como enviado? Al local le llega el aviso.")) return;
     const { error } = await db.rpc("insumos_marcar_enviado", { p_id: id });
     if (error) return toast.error(error.message);
     toast.success("Marcado como enviado");
     setR(x => x + 1);
   };
-  const marcarPedido = async (id: number) => {
-    const { error } = await db.rpc("insumos_marcar_pedido", { p_id: id });
-    if (error) return toast.error(error.message);
-    toast.success("Marcado como insumos pedidos");
-    setR(x => x + 1);
+
+  // Limpieza que falta pedir al proveedor (todos los locales juntos)
+  const paraProveedor = lista.filter(p => conLimpieza(p) && !p.limpieza_pedida_at && !p.limpieza_enviada_at && p.estado !== "enviado");
+  const pedirProveedor = async () => {
+    const porLocal = new Map<string, Map<string, number>>();
+    for (const p of paraProveedor) {
+      const loc = nombreLocal(p.sucursal_id);
+      if (!porLocal.has(loc)) porLocal.set(loc, new Map());
+      const m = porLocal.get(loc)!;
+      for (const it of itemsLimpieza(p)) {
+        const { nombre: n, cant: c } = separar(it);
+        m.set(n, (m.get(n) || 0) + c);
+      }
+    }
+    const bloques = [...porLocal.entries()].map(([loc, m]) =>
+      `*${direccionDe(loc)}*\n` + [...m.entries()].map(([n, c]) => `• ${n} ${c}`).join("\n"));
+    const msj = `Hola! Les paso el pedido de MyPhone:\n\n${bloques.join("\n\n")}\n\nCUIT ${CUIT}\nGracias!`;
+    abrirWhatsApp(TEL_LIMPIEZA, msj);
+    setTimeout(async () => {
+      if (!confirm("¿Ya le mandaste el WhatsApp al proveedor?\n\nSi tocás Aceptar, esos pedidos quedan como \"Limpieza pedida al proveedor\".")) return;
+      const { error } = await db.rpc("insumos_limpieza_pedida", { p_ids: paraProveedor.map(p => p.id) });
+      if (error) return toast.error(error.message);
+      toast.success("Limpieza marcada como pedida al proveedor");
+      setR(x => x + 1);
+    }, 800);
   };
 
   const Lista = ({ titulo, items }: { titulo: string; items: string[] }) => (
     <div className="space-y-2">
       <h3 className="font-semibold">{titulo}</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {items.map(i => (
-          <label key={i} className="flex items-center gap-2 text-sm rounded-md border p-2 cursor-pointer">
-            <Checkbox checked={!!tildados[i]} onCheckedChange={v => setTildados(t => ({ ...t, [i]: !!v }))} />{i}
-          </label>
-        ))}
+        {items.map(i => {
+          const c = cant[i] || 0;
+          return (
+            <div key={i} className={`flex items-center gap-2 text-sm rounded-md border p-2 ${c ? "border-primary bg-primary/5" : ""}`}>
+              <label className="flex items-center gap-2 flex-1 cursor-pointer">
+                <Checkbox checked={c > 0} onCheckedChange={v => setCant(t => ({ ...t, [i]: v ? 1 : 0 }))} />{i}
+              </label>
+              {c > 0 && (
+                <div className="flex items-center gap-1">
+                  <Button type="button" size="icon" variant="outline" className="h-7 w-7" onClick={() => setCant(t => ({ ...t, [i]: Math.max(0, c - 1) }))}><Minus className="w-3 h-3" /></Button>
+                  <span className="w-6 text-center font-semibold">{c}</span>
+                  <Button type="button" size="icon" variant="outline" className="h-7 w-7" onClick={() => setCant(t => ({ ...t, [i]: c + 1 }))}><Plus className="w-3 h-3" /></Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
+
+  // Depósito solo ve los pedidos que tienen algo para él
+  const visibles = deposito ? lista.filter(conLibreria) : lista;
 
   return (
     <div className="space-y-4">
@@ -167,7 +221,7 @@ function InsumosPage() {
               <Input className="w-56" value={impresora} onChange={e => setImpresora(e.target.value)} placeholder="Ej: Samsung M2020" />
             </div>
           )}
-          {!gancho && tildados[itemGancho] && (
+          {!gancho && cant[itemGancho] > 0 && (
             <div className="flex items-center gap-2 text-sm">
               <span>N° de gancho:</span>
               <Input className="w-24" value={ganchoNum} onChange={e => setGanchoNum(e.target.value)} placeholder="Ej: 24/6" />
@@ -182,40 +236,93 @@ function InsumosPage() {
         </CardContent>
       </Card>}
 
+      {admin && paraProveedor.length > 0 && (
+        <Card className="border-2 border-success">
+          <CardContent className="p-3 space-y-2">
+            <div className="font-semibold">Limpieza para pedir al proveedor</div>
+            <p className="text-sm text-muted-foreground">
+              {paraProveedor.length} pedido{paraProveedor.length === 1 ? "" : "s"} de {[...new Set(paraProveedor.map(p => nombreLocal(p.sucursal_id)))].join(", ")}.
+              Se arma un solo WhatsApp con la dirección de cada local y el CUIT.
+            </p>
+            <Button className="w-full" onClick={pedirProveedor}><MessageCircle className="w-4 h-4 mr-1" />Pedir limpieza al proveedor</Button>
+          </CardContent>
+        </Card>
+      )}
+
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">{deposito ? "Pedidos de los locales" : "Pedidos"}</h2>
         <Button size="icon" variant="outline" onClick={() => setR(x => x + 1)}><RefreshCw className="w-4 h-4" /></Button>
       </div>
-      {lista.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay pedidos.</p>}
-      {lista.map(p => (
-        <Card key={p.id}>
-          <CardContent className="p-3 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold">{nombreLocal(p.sucursal_id)}</span>
-              {esNuevo(p.created_at, p.pedido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
-              {p.estado === "enviado"
-                ? <Badge className="bg-success text-success-foreground">Enviado</Badge>
-                : p.estado === "pedido"
-                ? <Badge className="bg-primary text-primary-foreground">Insumos pedidos</Badge>
-                : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
-              <span className="text-xs text-muted-foreground">{fecha(p.created_at)}{p.pedido_por ? ` · ${p.pedido_por}` : ""}</span>
-            </div>
-            <div className="text-sm">{(p.items || []).join(" · ")}</div>
-            {p.otros && <div className="text-sm"><b>Otros:</b> {p.otros}</div>}
-            {p.estado === "pedido" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Pedidos por {p.marcado_por} · {fecha(p.marcado_at)}</div>}
-            {p.estado === "enviado" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviado por {p.enviado_por} · {fecha(p.enviado_at)}</div>}
-            <div className="flex flex-wrap gap-2">
-              {!deposito && p.estado !== "enviado" && tieneParaCeci(p) && (
-                <Button size="sm" variant="outline" className="border-success text-success" onClick={() => enviarACeci(p, nombreLocal(p.sucursal_id))}>
-                  <MessageCircle className="w-4 h-4 mr-1" />Enviar a Ceci
-                </Button>
+      {visibles.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay pedidos.</p>}
+      {visibles.map(p => {
+        const viejo = esViejo(p);
+        const limp = itemsLimpieza(p);
+        const resto = itemsResto(p);
+        return (
+          <Card key={p.id}>
+            <CardContent className="p-3 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">{nombreLocal(p.sucursal_id)}</span>
+                {esNuevo(p.created_at, p.pedido_at) && <Badge className="bg-destructive text-destructive-foreground">Nuevo</Badge>}
+                {p.estado === "enviado"
+                  ? <Badge className="bg-success text-success-foreground">Enviado</Badge>
+                  : p.estado === "pedido"
+                  ? <Badge className="bg-primary text-primary-foreground">Insumos pedidos</Badge>
+                  : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
+                <span className="text-xs text-muted-foreground">{fecha(p.created_at)}{p.pedido_por ? ` · ${p.pedido_por}` : ""}</span>
+              </div>
+
+              {viejo ? (
+                <>
+                  <div className="text-sm">{(p.items || []).join(" · ")}</div>
+                  {p.otros && <div className="text-sm"><b>Otros:</b> {p.otros}</div>}
+                  {p.estado === "enviado" && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviado por {p.enviado_por} · {fecha(p.enviado_at)}</div>}
+                  {(deposito || admin) && p.estado !== "enviado" && (
+                    <Button size="sm" onClick={() => marcarEnviadoViejo(p.id)}><Send className="w-4 h-4 mr-1" />Marcar enviado</Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  {conLimpieza(p) && !deposito && (
+                    <div className="rounded-md border p-2 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <b>Limpieza</b>
+                        {p.limpieza_enviada_at
+                          ? <Badge className="bg-success text-success-foreground">Enviada</Badge>
+                          : p.limpieza_pedida_at
+                          ? <Badge className="bg-primary text-primary-foreground">Pedida al proveedor</Badge>
+                          : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
+                      </div>
+                      <div className="text-sm">{limp.map(i => { const s = separar(i); return `${s.nombre} ${s.cant}`; }).join(" · ")}</div>
+                      {p.limpieza_pedida_at && !p.limpieza_enviada_at && <div className="text-xs text-muted-foreground">Pedida por {p.limpieza_pedida_por} · {fecha(p.limpieza_pedida_at)}</div>}
+                      {p.limpieza_enviada_at && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviada por {p.limpieza_enviada_por} · {fecha(p.limpieza_enviada_at)}</div>}
+                      {admin && !p.limpieza_enviada_at && p.estado !== "enviado" && (
+                        <Button size="sm" variant="outline" onClick={() => marcarGrupo(p.id, "limpieza")}><Send className="w-4 h-4 mr-1" />Limpieza enviada</Button>
+                      )}
+                    </div>
+                  )}
+                  {conLibreria(p) && (
+                    <div className="rounded-md border p-2 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <b>Librería, bolsas y otros</b>
+                        {p.libreria_enviada_at
+                          ? <Badge className="bg-success text-success-foreground">Enviada</Badge>
+                          : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
+                      </div>
+                      {resto.length > 0 && <div className="text-sm">{resto.map(i => { const s = separar(i); return s.cant > 1 ? `${s.nombre} ${s.cant}` : s.nombre; }).join(" · ")}</div>}
+                      {p.otros && <div className="text-sm"><b>Otros:</b> {p.otros}</div>}
+                      {p.libreria_enviada_at && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviada por {p.libreria_enviada_por} · {fecha(p.libreria_enviada_at)}</div>}
+                      {(deposito || admin) && !p.libreria_enviada_at && p.estado !== "enviado" && (
+                        <Button size="sm" onClick={() => marcarGrupo(p.id, "libreria")}><Send className="w-4 h-4 mr-1" />Librería enviada</Button>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
-              {admin && p.estado === "pendiente" && <Button size="sm" variant="outline" onClick={() => marcarPedido(p.id)}>Marcar insumos pedidos</Button>}
-              {(deposito || admin) && p.estado !== "enviado" && <Button size="sm" onClick={() => marcarEnviado(p.id)}><Send className="w-4 h-4 mr-1" />Marcar enviado</Button>}
-            </div>
-          </CardContent>
-        </Card>
-      ))}
+            </CardContent>
+          </Card>
+        );
+      })}
     </div>
   );
 }
