@@ -195,9 +195,10 @@ function ReclamosPage() {
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${loginAdmin ? "sm:grid-cols-5" : puedeGestionar ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <TabsList className={`grid w-full h-auto gap-1 grid-cols-2 ${loginAdmin ? "sm:grid-cols-6" : puedeGestionar ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
             <TabsTrigger value="nuevo">Nuevo caso</TabsTrigger>
             <TabsTrigger value="casos">Casos</TabsTrigger>
+            <TabsTrigger value="resueltos">Resueltos</TabsTrigger>
             <TabsTrigger value="nc">Notas de crédito</TabsTrigger>
             {loginAdmin && <TabsTrigger value="mails">Mails de clientes</TabsTrigger>}
             {puedeGestionar && <TabsTrigger value="resumen">Resumen</TabsTrigger>}
@@ -208,6 +209,9 @@ function ReclamosPage() {
           </TabsContent>
           <TabsContent value="casos">
             <ListaCasos puedeGestionar={puedeGestionar} esAdmin={loginAdmin} recarga={recarga} />
+          </TabsContent>
+          <TabsContent value="resueltos">
+            <ListaCasos puedeGestionar={puedeGestionar} esAdmin={loginAdmin} recarga={recarga} resueltos />
           </TabsContent>
           <TabsContent value="nc">
             <NotasCredito puedeGestionar={puedeGestionar} recarga={recarga} />
@@ -1032,11 +1036,10 @@ function Resultado({ caso, local, fotos, otroCaso, irACasos }: { caso: any; loca
 // ------------------------------------------------------------------
 // 2. Lista de casos
 // ------------------------------------------------------------------
-function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: boolean; esAdmin?: boolean; recarga: number }) {
+function ListaCasos({ puedeGestionar, esAdmin, recarga, resueltos = false }: { puedeGestionar: boolean; esAdmin?: boolean; recarga: number; resueltos?: boolean }) {
   const esNuevo = useEsNuevo("pendientes");
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [verResueltos, setVerResueltos] = useState(false);
   const [filtroColor, setFiltroColor] = useState<string>("todos");
   const [q, setQ] = useState("");
   const [abierto, setAbierto] = useState<any>(null);
@@ -1045,15 +1048,15 @@ function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: bool
   const load = async () => {
     setLoading(true);
     let query = db.from("reclamos").select("*").order("created_at", { ascending: false }).limit(300);
-    // Abiertos + resueltos cuya resolución todavía no se avisó al grupo
-    if (!verResueltos) query = query.or("estado.neq.resuelto,and(avisado_resolucion_at.is.null,color.neq.verde)");
+    // Solapa Casos: solo los que no están resueltos · Solapa Resueltos: solo los resueltos
+    query = resueltos ? query.eq("estado", "resuelto") : query.neq("estado", "resuelto");
     if (sesion.modo === "local") query = query.eq("sucursal_id", sesion.sucursal_id);
     const { data, error } = await query;
     setLoading(false);
     if (error) return toast.error(error.message);
     setItems(await conNombreLocal(data || []));
   };
-  useEffect(() => { load(); }, [verResueltos, recarga]);
+  useEffect(() => { load(); }, [resueltos, recarga]);
 
   const visibles = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -1064,7 +1067,7 @@ function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: bool
       .sort((a, b) => peso(a) - peso(b) || (a.created_at < b.created_at ? 1 : -1));
   }, [items, filtroColor, q]);
 
-  const cuenta = (c: string) => items.filter(r => r.color === c && r.estado !== "resuelto").length;
+  const cuenta = (c: string) => items.filter(r => r.color === c).length;
 
   return (
     <div className="space-y-3">
@@ -1075,8 +1078,6 @@ function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: bool
           </Button>
         ))}
         <div className="flex items-center gap-2 ml-auto text-sm">
-          <Switch checked={verResueltos} onCheckedChange={setVerResueltos} id="res" />
-          <Label htmlFor="res">Ver resueltos</Label>
           <Button size="sm" variant="ghost" onClick={load}><RefreshCw className="w-4 h-4" /></Button>
         </div>
       </div>
@@ -1086,7 +1087,7 @@ function ListaCasos({ puedeGestionar, esAdmin, recarga }: { puedeGestionar: bool
       </div>
 
       {loading ? <p className="text-muted-foreground">Cargando...</p> :
-        visibles.length === 0 ? <p className="text-muted-foreground text-center py-8">No hay casos {verResueltos ? "" : "abiertos"}.</p> :
+        visibles.length === 0 ? <p className="text-muted-foreground text-center py-8">No hay casos {resueltos ? "resueltos" : "abiertos"}.</p> :
           <div className="space-y-2">
             {visibles.map(r => {
               const ui = COLOR_UI[r.color] ?? COLOR_UI.amarillo;
