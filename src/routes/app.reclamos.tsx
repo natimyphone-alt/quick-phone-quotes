@@ -277,7 +277,7 @@ function textoGrupo(c: any, local?: string, conFotos = false) {
   if (c.que_pasa) l.push(`${c.tipo === "reparacion" ? "Qué falla ahora" : c.tipo === "uso_nc" ? "Qué se lleva" : "Motivo del reclamo"}: ${c.que_pasa}`);
   if (c.que_probamos) l.push(`Qué probamos: ${c.que_probamos}`);
   if (c.que_pide) l.push(`Pide: ${labelDe(QUE_PIDE_TODOS, c.que_pide)}`);
-  if (c.amenaza_externa) l.push("ATENCIÓN: nombró Defensa del Consumidor, abogado o redes");
+  if (c.amenaza_externa) l.push("ATENCIÓN: nombró Defensa del Consumidor");
   l.push("");
   l.push(c.color === "verde" ? `VERDE – resuelto por el vendedor (${c.motivo_color})` : `Motivo: ${c.motivo_color}`);
   if (!conFotos) l.push("Fotos: en el Hub, caso " + c.numero);
@@ -820,7 +820,7 @@ function NuevoCaso({ puedeElegirLocal, onCreado, irACasos }: { puedeElegirLocal:
                   </Select>
                 </F>
               )}
-              <Si label="Nombró Defensa del Consumidor, un abogado o las redes" v={form.amenaza_externa} on={v => set("amenaza_externa", v)} full />
+              <Si label="Nombró Defensa del Consumidor" v={form.amenaza_externa} on={v => set("amenaza_externa", v)} full />
               </>}
 
               {!esUsoNc && <div className="sm:col-span-2 space-y-2">
@@ -1269,7 +1269,7 @@ function DetalleCaso({ caso: casoInicial, puedeGestionar, esAdmin, onClose, onGu
               </>
             ) : null}
             {caso.que_pide && <Dato l="Pide" v={labelDe(QUE_PIDE_TODOS, caso.que_pide)} />}
-            {caso.amenaza_externa && <Dato l="Atención" v="Nombró Defensa del Consumidor, abogado o redes" />}
+            {caso.amenaza_externa && <Dato l="Atención" v="Nombró Defensa del Consumidor" />}
             <Dato l="Creado" v={fecha(caso.created_at)} />
             <Dato l="Vence" v={fecha(caso.vence_at)} />
           </div>
