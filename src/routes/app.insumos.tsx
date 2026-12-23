@@ -129,12 +129,36 @@ function InsumosPage() {
     setCant({}); setOtros(""); setGanchoNum(""); setImpresora(""); setR(x => x + 1);
   };
   const marcarGrupo = async (id: number, grupo: "limpieza" | "libreria") => {
-    const txt = grupo === "limpieza" ? "la limpieza" : "la librería, bolsas y otros";
-    if (!confirm(`¿Marcar ${txt} de este pedido como enviado? Al local le llega el aviso.`)) return;
+    const txt = grupo === "limpieza" ? "toda la limpieza" : "toda la librería, bolsas y otros";
+    if (!confirm(`¿Marcar ${txt} de este pedido como enviado?`)) return;
     const { error } = await db.rpc("insumos_marcar_grupo", { p_id: id, p_grupo: grupo });
     if (error) return toast.error(error.message);
     toast.success("Marcado como enviado");
     setR(x => x + 1);
+  };
+  const marcarItem = async (id: number, item: string, enviado: boolean) => {
+    const { error } = await db.rpc("insumos_marcar_item", { p_id: id, p_item: item, p_enviado: enviado });
+    if (error) return toast.error(error.message);
+    setR(x => x + 1);
+  };
+  // Un producto con su tilde de enviado
+  const Producto = ({ p, item, texto, puede }: { p: any; item: string; texto: string; puede: boolean }) => {
+    const env = (p.items_enviados || {})[item];
+    return (
+      <div className={`flex flex-wrap items-center gap-2 rounded px-2 py-1 text-sm ${env ? "bg-success/10" : ""}`}>
+        <span className={`flex-1 ${env ? "line-through text-muted-foreground" : ""}`}>{texto}</span>
+        {env ? (
+          <span className="text-xs text-muted-foreground flex items-center gap-1">
+            <CheckCircle2 className="w-3.5 h-3.5 text-success" />{env.por} · {fecha(env.at)}
+            {puede && p.estado !== "enviado" && <button className="underline ml-1" onClick={() => marcarItem(p.id, item, false)}>deshacer</button>}
+          </span>
+        ) : puede && p.estado !== "enviado" ? (
+          <Button size="sm" variant="outline" className="h-7" onClick={() => marcarItem(p.id, item, true)}>Enviado</Button>
+        ) : (
+          <span className="text-xs text-muted-foreground">Falta</span>
+        )}
+      </div>
+    );
   };
   const marcarEnviadoViejo = async (id: number) => {
     if (!confirm("¿Marcar este pedido como enviado? Al local le llega el aviso.")) return;
@@ -293,11 +317,11 @@ function InsumosPage() {
                           ? <Badge className="bg-primary text-primary-foreground">Pedida al proveedor</Badge>
                           : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
                       </div>
-                      <div className="text-sm">{limp.map(i => { const s = separar(i); return `${s.nombre} ${s.cant}`; }).join(" · ")}</div>
+                      <div className="space-y-0.5">{limp.map(i => { const s = separar(i); return <Producto key={i} p={p} item={i} texto={`${s.nombre} ${s.cant}`} puede={admin} />; })}</div>
                       {p.limpieza_pedida_at && !p.limpieza_enviada_at && <div className="text-xs text-muted-foreground">Pedida por {p.limpieza_pedida_por} · {fecha(p.limpieza_pedida_at)}</div>}
                       {p.limpieza_enviada_at && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviada por {p.limpieza_enviada_por} · {fecha(p.limpieza_enviada_at)}</div>}
                       {admin && !p.limpieza_enviada_at && p.estado !== "enviado" && (
-                        <Button size="sm" variant="outline" onClick={() => marcarGrupo(p.id, "limpieza")}><Send className="w-4 h-4 mr-1" />Limpieza enviada</Button>
+                        <Button size="sm" variant="outline" onClick={() => marcarGrupo(p.id, "limpieza")}><Send className="w-4 h-4 mr-1" />Toda la limpieza enviada</Button>
                       )}
                     </div>
                   )}
@@ -309,11 +333,13 @@ function InsumosPage() {
                           ? <Badge className="bg-success text-success-foreground">Enviada</Badge>
                           : <Badge className="bg-warning text-warning-foreground">Pendiente</Badge>}
                       </div>
-                      {resto.length > 0 && <div className="text-sm">{resto.map(i => { const s = separar(i); return s.cant > 1 ? `${s.nombre} ${s.cant}` : s.nombre; }).join(" · ")}</div>}
-                      {p.otros && <div className="text-sm"><b>Otros:</b> {p.otros}</div>}
+                      <div className="space-y-0.5">
+                        {resto.map(i => { const s = separar(i); return <Producto key={i} p={p} item={i} texto={s.cant > 1 ? `${s.nombre} ${s.cant}` : s.nombre} puede={deposito || admin} />; })}
+                        {p.otros && <Producto p={p} item="__otros" texto={`Otros: ${p.otros}`} puede={deposito || admin} />}
+                      </div>
                       {p.libreria_enviada_at && <div className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="w-3 h-3" />Enviada por {p.libreria_enviada_por} · {fecha(p.libreria_enviada_at)}</div>}
                       {(deposito || admin) && !p.libreria_enviada_at && p.estado !== "enviado" && (
-                        <Button size="sm" onClick={() => marcarGrupo(p.id, "libreria")}><Send className="w-4 h-4 mr-1" />Librería enviada</Button>
+                        <Button size="sm" variant="outline" onClick={() => marcarGrupo(p.id, "libreria")}><Send className="w-4 h-4 mr-1" />Todo enviado</Button>
                       )}
                     </div>
                   )}
